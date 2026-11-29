@@ -157,16 +157,20 @@ async function cloudSyncStudents(localStudents) {
         }
 
         // 云端优先：学生信息以云端为准，本地独有的补进去（实现网站改动能推到 App）
-        const cloudList = cloudStudentList.map(cs => ({
-            id: cs.id,
-            name: cs.name,
-            gender: cs.gender,
-            grade: cs.grade,
-            class_name: cs.class_name,
-            student_id: cs.student_id,
-            ethnicity: cs.ethnicity || '',
-            birthday: cs.birthday || '',
-        }));
+        // 同时统一班级名：云端老数据是「2」的补成「2班」，并写回云端让手机显示一致
+        const cloudList = cloudStudentList.map(cs => {
+            const n = (typeof _normClass === 'function') ? _normClass(cs.grade, cs.class_name) : { grade: cs.grade, class_name: cs.class_name };
+            return {
+                id: cs.id,
+                name: cs.name,
+                gender: cs.gender,
+                grade: n.grade,
+                class_name: n.class_name,
+                student_id: cs.student_id,
+                ethnicity: cs.ethnicity || '',
+                birthday: cs.birthday || '',
+            };
+        });
         const cloudIds = new Set(cloudList.map(c => c.id));
         const localOnly = localStudents.filter(s => !cloudIds.has(s.id));
         const merged = cloudList.concat(localOnly);
@@ -187,6 +191,26 @@ async function cloudSyncStudents(localStudents) {
         if (toInsert.length > 0) {
             const { error } = await supabase.from('students').upsert(toInsert);
             if (error) console.warn('[Supabase] 学生推送失败:', error.message);
+        }
+
+        // 把修正后的班级名写回云端，手机同步后也显示「七年级2班」
+        const fixRows = cloudList.filter(m => {
+            const cs = (cloudStudents || []).find(x => x.id === m.id);
+            return cs && (cs.class_name !== m.class_name || cs.grade !== m.grade);
+        }).map(m => ({
+            id: m.id,
+            teacher_uuid: teacherUuid,
+            name: m.name,
+            gender: m.gender,
+            grade: m.grade,
+            class_name: m.class_name,
+            student_id: m.student_id,
+            ethnicity: m.ethnicity || null,
+            birthday: m.birthday || null,
+        }));
+        if (fixRows.length > 0) {
+            const { error } = await supabase.from('students').upsert(fixRows);
+            if (error) console.warn('[Supabase] 班级名修正失败:', error.message);
         }
 
         return { status: 'synced', count: merged.length, data: merged };
