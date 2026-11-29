@@ -143,8 +143,27 @@ async function cloudSyncStudents(localStudents) {
             .in('teacher_uuid', uuids);
         if (fetchErr) throw fetchErr;
 
+        // 用上次同步的云端 id 快照识别「本机已删除」的学生，同时删掉云端
+        const prevStudentIds = (() => {
+            try { return JSON.parse(localStorage.getItem('tb_cloud_student_ids') || '[]'); } catch (e) { return []; }
+        })();
+        const localStudentIdSet = new Set(localStudents.map(s => s.id));
+        const cloudStudentIdSet = new Set((cloudStudents || []).map(cs => cs.id));
+        const removedStudentIds = prevStudentIds.filter(id => !localStudentIdSet.has(id) && cloudStudentIdSet.has(id));
+        let cloudStudentList = cloudStudents || [];
+        if (removedStudentIds.length > 0) {
+            await supabase.from('scores').delete().in('student_id', removedStudentIds);
+            await supabase.from('absences').delete().in('student_id', removedStudentIds);
+            const { error } = await supabase.from('students').delete().in('id', removedStudentIds);
+            if (error) console.warn('[Supabase] 学生删除失败:', error.message);
+            else cloudStudentList = cloudStudentList.filter(cs => !removedStudentIds.includes(cs.id));
+            cloudStudentIdSet.clear();
+            cloudStudentList.forEach(cs => cloudStudentIdSet.add(cs.id));
+        }
+        localStorage.setItem('tb_cloud_student_ids', JSON.stringify([...cloudStudentIdSet]));
+
         // 云端优先：学生信息以云端为准，本地独有的补进去（实现网站改动能推到 App）
-        const cloudList = (cloudStudents || []).map(cs => ({
+        const cloudList = cloudStudentList.map(cs => ({
             id: cs.id,
             name: cs.name,
             gender: cs.gender,
@@ -200,14 +219,31 @@ async function cloudSyncScores(localScores) {
             .in('teacher_uuid', uuids);
         if (fetchErr) throw fetchErr;
 
+        // 用上次同步的云端 id 快照识别「本机已删除」的成绩，同时删掉云端
+        const prevScoreIds = (() => {
+            try { return JSON.parse(localStorage.getItem('tb_cloud_score_ids') || '[]'); } catch (e) { return []; }
+        })();
+        const localScoreIdSet = new Set(localScores.map(s => s.id));
+        const cloudScoreIdSet = new Set((cloudScores || []).map(cs => cs.id));
+        const removedScoreIds = prevScoreIds.filter(id => !localScoreIdSet.has(id) && cloudScoreIdSet.has(id));
+        let cloudScoreList = cloudScores || [];
+        if (removedScoreIds.length > 0) {
+            const { error } = await supabase.from('scores').delete().in('id', removedScoreIds);
+            if (error) console.warn('[Supabase] 成绩删除失败:', error.message);
+            else cloudScoreList = cloudScoreList.filter(cs => !removedScoreIds.includes(cs.id));
+            cloudScoreIdSet.clear();
+            cloudScoreList.forEach(cs => cloudScoreIdSet.add(cs.id));
+        }
+        localStorage.setItem('tb_cloud_score_ids', JSON.stringify([...cloudScoreIdSet]));
+
         // 成绩按「学生 + 项目」唯一，录入时间新的胜出（实现双向互通）
         const keyOf = s => s.student_id + '|' + s.project;
         const toTime = s => { const t = new Date(s.recorded_at || 0).getTime(); return isNaN(t) ? 0 : t; };
         const cloudMap = new Map();
-        (cloudScores || []).forEach(cs => cloudMap.set(keyOf(cs), cs));
+        cloudScoreList.forEach(cs => cloudMap.set(keyOf(cs), cs));
 
         const mergedMap = new Map();
-        (cloudScores || []).forEach(cs => {
+        cloudScoreList.forEach(cs => {
             mergedMap.set(keyOf(cs), {
                 id: cs.id,
                 student_id: cs.student_id,
