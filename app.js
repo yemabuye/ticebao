@@ -171,12 +171,16 @@ function _classFilterBar() {
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <span style="font-size:13px;color:#1e40af;font-weight:600;">🏫 班级筛选：</span>
             <select class="input" style="padding:4px 10px;font-size:13px;width:auto;" 
-                onchange="window._classFilter=this.value;document.querySelectorAll('.filter-reload').forEach(fn=>fn());renderHome();">
+                onchange="window._classFilter=this.value;window._reloadFiltered&&window._reloadFiltered();">
                 ${opts.map(c => `<option value="${c}" ${c===window._classFilter?'selected':''}>${c}</option>`).join('')}
             </select>
             <span style="font-size:12px;color:#64748b;">当前 ${_getFilteredStudents().length} / ${state.students.length} 人</span>
         </div>
     </div>`;
+}
+function _reloadFiltered() {
+    if (window._entryReload) { try { window._entryReload(); } catch (e) { /* 忽略 */ } }
+    else renderHome();
 }
 
 // ====== 语音播报（Web Speech API，纯前端） ======
@@ -487,7 +491,7 @@ function renderAppBanner() {
     <div class="card" style="background:linear-gradient(135deg,#1e3a8a,#2563eb);color:white;display:flex;align-items:center;justify-content:space-between;gap:12px;">
         <div>
             <div style="font-weight:600;font-size:14px;">📲 安卓 App 更顺手</div>
-            <div style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据双向同步 v1.0.12</div>
+            <div style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据双向同步 v1.0.13</div>
         </div>
         <div onclick="navigate('download')" style="background:white;color:#1e3a8a;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;">去下载</div>
     </div>`;
@@ -536,7 +540,7 @@ function renderDownload() {
             <b>6.</b> 装好打开，用网页同一个账号登录，数据自动同步
         </div>
         <a href="apk/ticebao-latest.apk" download style="text-decoration:none;">
-            <div class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v1.0.12</div>
+            <div class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v1.0.13</div>
         </a>
         <div class="card" style="font-size:12px;line-height:1.8;color:#475569;background:#f8fafc;margin-top:10px;">
             💡 如果下载速度慢，可以多等一会儿，或者换用手机流量再试；App 内的「立即更新」已改成多线程下载，会明显更快。
@@ -1031,10 +1035,13 @@ let timerRafId = null;
 
 // ====== 50米跑 UI（两阶段：计时中 → 认领中） ======
 function renderTimer() {
+    window._entryReload = () => renderTimer();
     const isClaim = timerPhase === 'claiming';
     const displayEl = document.getElementById('timer-display');
     document.getElementById('app').innerHTML = renderNav('timer') + `
     <div class="container">
+        ${_classFilterBar()}
+        ${_genderBar()}
         <div class="card">
             <div class="flex-between" style="margin-bottom:8px;">
                 <div class="h2" style="margin:0;">⏱️ 50米跑计时</div>
@@ -1246,8 +1253,14 @@ function timerFinishAll() {
 // 跳绳
 // ============================================
 function renderRope() {
+    window._entryReload = () => {
+        const el = document.getElementById('rope-students');
+        if (el) el.innerHTML = renderRopeStudents();
+    };
     document.getElementById('app').innerHTML = renderNav('rope') + `
     <div class="container">
+        ${_classFilterBar()}
+        ${_genderBar()}
         <div class="card text-center">
             <div class="h2">🪢 一分钟跳绳</div>
             <div class="timer-display" id="rope-countdown" style="font-size:56px;">60</div>
@@ -1310,8 +1323,14 @@ function showLevel(studentId, project, value, suppressDOM) {
 // 仰卧起坐
 // ============================================
 function renderSitup() {
+    window._entryReload = () => {
+        const el = document.getElementById('situp-students');
+        if (el) el.innerHTML = renderSitupStudents();
+    };
     document.getElementById('app').innerHTML = renderNav('situp') + `
     <div class="container">
+        ${_classFilterBar()}
+        ${_genderBar()}
         <div class="card text-center">
             <div class="h2">🤸 一分钟仰卧起坐</div>
             <div class="timer-display" id="situp-countdown" style="font-size:56px;">60</div>
@@ -1326,8 +1345,17 @@ function renderSitup() {
                 <button class="count-btn minus" onclick="situpCount(-1)">-1</button>
             </div>
         </div>
-        <div class="card"><div class="h2">快速录入</div>${state.students.length === 0 ? '<div class="empty">请先导入名单</div>' : state.students.map(s => `<div class="score-input-row"><div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''}</span></div>${_absenceCell(s.id,'一分钟仰卧起坐','situp')}<input class="score-input-box" type="number" placeholder="次数" onchange="saveScore('${s.id}','一分钟仰卧起坐',this.value,'次');"></div>`).join('')}</div>
+        <div class="card"><div class="h2">快速录入（按名单顺序）</div><div id="situp-students">${renderSitupStudents()}</div></div>
     </div>`;
+}
+function renderSitupStudents() {
+    if (state.students.length === 0) return '<div class="empty">暂无学生，请先导入名单</div>';
+    const byClass = {};
+    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    return Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}（${list.length}人）</div>${list.map(s => {
+        const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === '一分钟仰卧起坐');
+        return `<div class="score-input-row"><div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''}</span></div>${_absenceCell(s.id,'一分钟仰卧起坐','situp')}<input class="score-input-box" type="number" placeholder="次数" value="${sc?.value||''}" onchange="saveScore('${s.id}','一分钟仰卧起坐',this.value,'次'); showLevel('${s.id}','一分钟仰卧起坐',this.value);"><div class="score-level" id="qlevel-${s.id}-一分钟仰卧起坐"></div></div>`;
+    }).join('')}`).join('');
 }
 let situpInterval = null, situpCountdown = 60;
 function situpStart() {
