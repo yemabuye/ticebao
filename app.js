@@ -77,6 +77,15 @@ function saveScores() {
     if (window.SB && SB.ready()) SB.syncScores(state.scores).catch(() => {});
 }
 
+// ====== 删除墓碑：本机删掉的记录记下来，同步时删云端，且永远不再合并回来 ======
+function _delStore(kind) { return 'tb_del_' + kind; }
+function _loadDel(kind) { try { return new Set(JSON.parse(localStorage.getItem(_delStore(kind)) || '[]')); } catch (e) { return new Set(); } }
+function _saveDel(kind, set) { localStorage.setItem(_delStore(kind), JSON.stringify([...set].slice(-3000))); }
+function _markDel(kind, ids) {
+    const set = _loadDel(kind);
+    (Array.isArray(ids) ? ids : [ids]).forEach(id => { if (id) set.add(id); });
+    _saveDel(kind, set);
+}
 // ====== 请假记录（独立存储，不混入成绩，避免污染统计） ======
 function saveAbsences() {
     LS.set('tb_absences', state.absences);
@@ -88,6 +97,7 @@ function toggleAbsence(studentId, project, navId) {
     if (!student) return;
     const existing = getAbsence(studentId, project);
     if (existing) {
+        _markDel('absences', existing.id);
         state.absences = state.absences.filter(a => a !== existing);
         saveAbsences();
         toast(`${student.name} 已取消「${project}」请假`, 'success');
@@ -998,13 +1008,20 @@ function genUUID() {
 }
 
 function addStudent(s) { s.id = genUUID(); state.students.push(s); saveStudents(); }
-function deleteStudent(id) { state.students = state.students.filter(s => s.id !== id); state.scores = state.scores.filter(sc => sc.student_id !== id); state.absences = state.absences.filter(a => a.student_id !== id); saveStudents(); saveScores(); saveAbsences(); }
+function deleteStudent(id) {
+    _markDel('students', id);
+    _markDel('scores', state.scores.filter(sc => sc.student_id === id).map(sc => sc.id));
+    _markDel('absences', state.absences.filter(a => a.student_id === id).map(a => a.id));
+    state.students = state.students.filter(s => s.id !== id); state.scores = state.scores.filter(sc => sc.student_id !== id); state.absences = state.absences.filter(a => a.student_id !== id); saveStudents(); saveScores(); saveAbsences(); }
 function saveScore(studentId, project, value, unit = '') {
+    // 同一学生同一项目旧记录被替换，旧 id 记入墓碑，避免云端旧行又被合并回来
+    _markDel('scores', state.scores.filter(sc => sc.student_id === studentId && sc.project === project).map(sc => sc.id));
     state.scores = state.scores.filter(sc => !(sc.student_id === studentId && sc.project === project));
     state.scores.push({ id: genUUID(), student_id: studentId, project, value: parseFloat(value), unit, recorded_at: new Date().toISOString() });
     saveScores();
     // 请假补测：录了成绩就自动撤销对应请假记录
     if (state.absences.find(a => a.student_id === studentId && a.project === project)) {
+        _markDel('absences', state.absences.filter(a => a.student_id === studentId && a.project === project).map(a => a.id));
         state.absences = state.absences.filter(a => !(a.student_id === studentId && a.project === project));
         saveAbsences();
     }
@@ -1016,13 +1033,14 @@ function saveScore(studentId, project, value, unit = '') {
             const hasH = state.scores.find(s => s.student_id === studentId && s.project === '身高' && s.value);
             const hasW = state.scores.find(s => s.student_id === studentId && s.project === '体重' && s.value);
             if (hasH && hasW) {
+                _markDel('absences', hw.id);
                 state.absences = state.absences.filter(a => a !== hw);
                 saveAbsences();
             }
         }
     }
 }
-function clearAll() { if (!confirm('确定要清空所有学生和成绩数据吗？此操作不可恢复！')) return; state.students = []; state.scores = []; state.absences = []; saveStudents(); saveScores(); saveAbsences(); toast('已清空', 'success'); renderHome(); }
+function clearAll() { if (!confirm('确定要清空所有学生和成绩数据吗？此操作不可恢复！')) return; _markDel('students', state.students.map(s => s.id)); _markDel('scores', state.scores.map(s => s.id)); _markDel('absences', state.absences.map(a => a.id)); state.students = []; state.scores = []; state.absences = []; saveStudents(); saveScores(); saveAbsences(); toast('已清空', 'success'); renderHome(); }
 
 // ============================================
 // 50米跑多跑道秒表
@@ -1220,6 +1238,8 @@ function timerBackToRun() {
 
 function timerResetAll() {
     if (!confirm('确定要清空所有计时和50米跑成绩吗？此操作不可恢复！')) return;
+    _markDel('scores', state.scores.filter(sc => sc.project === '50米跑').map(sc => sc.id));
+    _markDel('absences', state.absences.filter(a => a.project === '50米跑').map(a => a.id));
     state.scores = state.scores.filter(sc => sc.project !== '50米跑');
     state.absences = state.absences.filter(a => a.project !== '50米跑');
     saveScores(); saveAbsences();
@@ -1460,6 +1480,7 @@ function renderSavedEnduranceList() {
 
 function enduranceDeleteScore(scoreId) {
     if (!confirm('确定删除这条耐力跑成绩吗？')) return;
+    _markDel('scores', scoreId);
     state.scores = state.scores.filter(sc => sc.id !== scoreId);
     saveScores();
     toast('已删除', 'success');
@@ -1508,6 +1529,8 @@ function enduranceBackToRun() { endurancePhase = 'running'; renderEndurance(); }
 
 function enduranceResetAll() {
     if (!confirm('确定要清空所有计时和耐力跑成绩吗？此操作不可恢复！')) return;
+    _markDel('scores', state.scores.filter(sc => sc.project === ENDURANCE_PROJECT).map(sc => sc.id));
+    _markDel('absences', state.absences.filter(a => a.project === '耐力跑').map(a => a.id));
     state.scores = state.scores.filter(sc => sc.project !== ENDURANCE_PROJECT);
     state.absences = state.absences.filter(a => a.project !== '耐力跑');
     saveScores(); saveAbsences();
