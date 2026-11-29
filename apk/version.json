@@ -1,1 +1,1 @@
-{"versionCode":15,"versionName":"1.0.14","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.0.14：登录令牌过期后自动续期并重试，不会再提示 JWT expired；只有长时间未登录导致续期也失败时，才需要重新登录一次。"}
+{"versionCode":16,"versionName":"1.0.15","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.0.15：支持删除同步。网页上删除的学生、成绩、请假会同步删掉云端，手机下次同步也会自动移除，不会再被旧数据拉回来。"}
