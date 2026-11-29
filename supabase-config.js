@@ -147,8 +147,19 @@ async function cloudSyncStudents(localStudents) {
         const delStudents = (() => {
             try { return new Set(JSON.parse(localStorage.getItem('tb_del_students') || '[]')); } catch (e) { return new Set(); }
         })();
-        let cloudStudentList = (cloudStudents || []).filter(cs => !delStudents.has(cs.id));
-        const purgeStudentIds = (cloudStudents || []).filter(cs => delStudents.has(cs.id)).map(cs => cs.id);
+        const delStudentKeys = (() => {
+            try { return new Set(JSON.parse(localStorage.getItem('tb_del_student_keys') || '[]')); } catch (e) { return new Set(); }
+        })();
+        const classLabelOf = cs => {
+            if (typeof _normClass === 'function') {
+                const n = _normClass(cs.grade, cs.class_name);
+                return `${n.grade}${n.class_name || '未分班'}`;
+            }
+            return `${cs.grade || ''}${cs.class_name || '未分班'}`;
+        };
+        const isStudentDeleted = cs => delStudents.has(cs.id) || delStudentKeys.has((cs.name || '') + '|' + classLabelOf(cs));
+        let cloudStudentList = (cloudStudents || []).filter(cs => !isStudentDeleted(cs));
+        const purgeStudentIds = (cloudStudents || []).filter(cs => isStudentDeleted(cs)).map(cs => cs.id);
         if (purgeStudentIds.length > 0) {
             await supabase.from('scores').delete().in('student_id', purgeStudentIds);
             await supabase.from('absences').delete().in('student_id', purgeStudentIds);
@@ -241,8 +252,12 @@ async function cloudSyncScores(localScores) {
         const delScores = (() => {
             try { return new Set(JSON.parse(localStorage.getItem('tb_del_scores') || '[]')); } catch (e) { return new Set(); }
         })();
-        let cloudScoreList = (cloudScores || []).filter(cs => !delScores.has(cs.id));
-        const purgeScoreIds = (cloudScores || []).filter(cs => delScores.has(cs.id)).map(cs => cs.id);
+        const delScoreKeys = (() => {
+            try { return new Set(JSON.parse(localStorage.getItem('tb_del_score_keys') || '[]')); } catch (e) { return new Set(); }
+        })();
+        const isScoreDeleted = cs => delScores.has(cs.id) || delScoreKeys.has(cs.student_id + '|' + cs.project);
+        let cloudScoreList = (cloudScores || []).filter(cs => !isScoreDeleted(cs));
+        const purgeScoreIds = (cloudScores || []).filter(cs => isScoreDeleted(cs)).map(cs => cs.id);
         if (purgeScoreIds.length > 0) {
             const { error } = await supabase.from('scores').delete().in('id', purgeScoreIds);
             if (error) console.warn('[Supabase] 成绩删除失败:', error.message);
