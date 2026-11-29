@@ -46,6 +46,18 @@ function loadFromStorage() {
     state.students = LS.get('tb_students', []);
     state.scores = LS.get('tb_scores', []);
     state.absences = LS.get('tb_absences', []);
+
+    // 修正历史数据：班级显示成「七年级2」的统一补成「七年级2班」
+    let classFixed = false;
+    state.students = state.students.map(s => {
+        const n = _normClass(s.grade, s.class_name);
+        if (n.grade !== s.grade || n.class_name !== s.class_name) {
+            classFixed = true;
+            return Object.assign({}, s, { grade: n.grade, class_name: n.class_name });
+        }
+        return s;
+    });
+    if (classFixed) LS.set('tb_students', state.students);
     
     const auth = LS.get('tb_auth', null);
     if (auth) {
@@ -160,15 +172,28 @@ const EXPORT_COLUMNS = [
 
 // ====== 班级筛选（全局，所有录入页面共用） ======
 window._classFilter = '全部';
+// 班级名统一：班级列是纯数字时补「班」；年级列里带班号（如 七年级2班）时自动拆开
+function _normClass(grade, cls) {
+    let g = String(grade || '').trim();
+    let c = String(cls || '').trim();
+    const m = g.match(/^(.+?年级)\s*(\d+)\s*班?$/);
+    if (m) { g = m[1]; if (!c) c = m[2]; }
+    if (c && /^\d+$/.test(c)) c = c + '班';
+    return { grade: g, class_name: c };
+}
+function _classOf(s) {
+    const n = _normClass(s.grade, s.class_name);
+    return `${n.grade}${n.class_name || '未分班'}`;
+}
 function _getAllClasses() {
     const set = new Set();
-    state.students.forEach(s => set.add(`${s.grade||''}${s.class_name||'未分班'}`));
+    state.students.forEach(s => set.add(_classOf(s)));
     return Array.from(set).sort();
 }
 function _getFilteredStudents() {
     let list = state.students;
     const cf = window._classFilter || '全部';
-    if (cf !== '全部') list = list.filter(s => `${s.grade||''}${s.class_name||'未分班'}` === cf);
+    if (cf !== '全部') list = list.filter(s => _classOf(s) === cf);
     const gf = window._genderFilter || '全部';
     if (gf !== '全部') list = list.filter(s => (s.gender || '') === gf);
     return list;
@@ -1134,7 +1159,7 @@ function renderTimerClaimList() {
     const usedCount = Object.keys(savedMap).length;
     
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
     
     return Object.entries(byClass).map(([cls, list]) => `
         <div class="group-header" style="font-size:13px;">${cls} (${list.length}人)</div>
@@ -1324,7 +1349,7 @@ function ropeReset() { if (state.countdownInterval) { clearInterval(state.countd
 function renderRopeStudents() {
     if (state.students.length === 0) return '<div class="empty">暂无学生，请先导入名单</div>';
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
     return Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}（${list.length}人）</div>${list.map(s => { const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === '一分钟跳绳'); return `<div class="score-input-row"><div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''}</span></div>${_absenceCell(s.id,'一分钟跳绳','rope')}<input class="score-input-box" type="number" placeholder="次数" value="${sc?.value||''}" onchange="saveScore('${s.id}','一分钟跳绳',this.value,'次'); showLevel('${s.id}','一分钟跳绳',this.value);"><div class="score-level" id="qlevel-${s.id}-一分钟跳绳"></div></div>`; }).join('')}`).join('');
 }
 function showLevel(studentId, project, value, suppressDOM) {
@@ -1373,7 +1398,7 @@ function renderSitup() {
 function renderSitupStudents() {
     if (state.students.length === 0) return '<div class="empty">暂无学生，请先导入名单</div>';
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
     return Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}（${list.length}人）</div>${list.map(s => {
         const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === '一分钟仰卧起坐');
         return `<div class="score-input-row"><div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''}</span></div>${_absenceCell(s.id,'一分钟仰卧起坐','situp')}<input class="score-input-box" type="number" placeholder="次数" value="${sc?.value||''}" onchange="saveScore('${s.id}','一分钟仰卧起坐',this.value,'次'); showLevel('${s.id}','一分钟仰卧起坐',this.value);"><div class="score-level" id="qlevel-${s.id}-一分钟仰卧起坐"></div></div>`;
@@ -1496,7 +1521,7 @@ function renderClaimStudentList() {
     const usedCount = Object.keys(savedMap).length;
     
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
     
     return Object.entries(byClass).map(([cls, list]) => `
         <div class="group-header" style="font-size:13px;">${cls} (${list.length}人)</div>
@@ -1613,7 +1638,7 @@ function _renderBMI() {
     if (!el) return;
     if (state.students.length === 0) { el.innerHTML = '<div class="empty">暂无学生，请先导入名单</div>'; return; }
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
     el.innerHTML = Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}</div>${list.map(s => {
         const scH = state.scores.find(sc => sc.student_id === s.id && sc.project === '身高');
         const scW = state.scores.find(sc => sc.student_id === s.id && sc.project === '体重');
@@ -1806,7 +1831,7 @@ function _renderSingle(project, unit, navId) {
     if (!el) return;
     if (state.students.length === 0) { el.innerHTML = '<div class="empty">暂无学生，请先导入名单</div>'; return; }
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
     const existing = state.scores.find(sc => sc.project === project); // 检查有没有评分表
     const showLevel = !!existing;
     el.innerHTML = Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}</div>${list.map(s => {
@@ -1854,14 +1879,28 @@ function renderStudents() {
     const el = document.getElementById('students-list');
     if (state.students.length === 0) { el.innerHTML = '<div class="card empty">📋 还没有学生名单<br><span style="font-size:12px;">点"模板"下载，填好后点"导入"</span></div>'; return; }
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
-    el.innerHTML = Object.entries(byClass).map(([cls, list]) => `<div class="card"><div class="flex-between" style="margin-bottom:8px;"><div class="h2" style="margin:0;">${cls} <span style="font-size:14px;color:var(--text-muted);">(${list.length}人)</span></div><button class="btn btn-sm btn-danger" onclick="if(confirm('确认删除？')){state.students=state.students.filter(s=>'${cls}'.indexOf((s.grade||'')+(s.class_name||'未分班'))<0);saveStudents();renderStudents();}">删除班级</button></div>${list.map(s => `<div class="student-row"><div class="student-info"><div class="name">${s.name}</div><div class="meta">${s.gender||''} ${s.student_id||''}</div></div><button class="btn btn-sm btn-ghost" onclick="deleteStudent('${s.id}');renderStudents();">删除</button></div>`).join('')}</div>`).join('');
+    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
+    el.innerHTML = Object.entries(byClass).map(([cls, list]) => `<div class="card"><div class="flex-between" style="margin-bottom:8px;"><div class="h2" style="margin:0;">${cls} <span style="font-size:14px;color:var(--text-muted);">(${list.length}人)</span></div><button class="btn btn-sm btn-danger" data-cls="${cls}" onclick="deleteClass(this.dataset.cls)">删除班级</button></div>${list.map(s => `<div class="student-row"><div class="student-info"><div class="name">${s.name}</div><div class="meta">${s.gender||''} ${s.student_id||''}</div></div><button class="btn btn-sm btn-ghost" onclick="deleteStudent('${s.id}');renderStudents();">删除</button></div>`).join('')}</div>`).join('');
+}
+function deleteClass(label) {
+    const ids = state.students.filter(s => _classOf(s) === label).map(s => s.id);
+    if (ids.length === 0) { toast('这个班已经没有学生了', 'error'); return; }
+    if (!confirm(`确认删除「${label}」以及该班 ${ids.length} 名学生和他们的成绩吗？`)) return;
+    _markDel('students', ids);
+    _markDel('scores', state.scores.filter(sc => ids.includes(sc.student_id)).map(sc => sc.id));
+    _markDel('absences', state.absences.filter(a => ids.includes(a.student_id)).map(a => a.id));
+    state.students = state.students.filter(s => !ids.includes(s.id));
+    state.scores = state.scores.filter(sc => !ids.includes(sc.student_id));
+    state.absences = state.absences.filter(a => !ids.includes(a.student_id));
+    saveStudents(); saveScores(); saveAbsences();
+    toast(`已删除 ${label}，共 ${ids.length} 人`, 'success');
+    renderStudents();
 }
 function downloadTemplate() {
     const ws = XLSX.utils.aoa_to_sheet([
         ['姓名','性别','年级','班级','学籍号','民族'],
-        ['张三','男','四年级','1','2024010001','汉族'],
-        ['李四','女','四年级','1','2024010002','汉族']
+        ['张三','男','四年级','1班','2024010001','汉族'],
+        ['李四','女','四年级','1班','2024010002','汉族']
     ]);
     ws['!cols'] = [{wch:10},{wch:6},{wch:10},{wch:6},{wch:15},{wch:6}];
     const wb = XLSX.utils.book_new();
@@ -1875,12 +1914,33 @@ function importExcel(file) {
         try {
             const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
             const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
-            let count = 0;
-            for (let row of rows) {
-                const s = { name: String(row['姓名']||'').trim(), gender: String(row['性别']||'').trim(), grade: String(row['年级']||'').trim(), class_name: String(row['班级']||row['班级名称']||'').trim(), student_id: String(row['学籍号']||'').trim(), ethnicity: String(row['民族']||'').trim() };
-                if (s.name) { addStudent(s); count++; }
-            }
-            toast(`成功导入 ${count} 名学生！`, 'success');
+            // 已存在的学生按「班级 + 姓名」识别，重复上传只补新人，不会重复添加
+            const seen = new Set();
+            state.students.forEach(s => seen.add(_classOf(s) + '|' + s.name));
+            const existSid = new Set(state.students.filter(s => s.student_id).map(s => s.student_id));
+            let added = 0, skipped = 0;
+            rows.forEach(row => {
+                const name = String(row['姓名'] || '').trim();
+                if (!name) return;
+                const cls = _normClass(row['年级'], row['班级'] || row['班级名称']);
+                const key = `${cls.grade}${cls.class_name || '未分班'}|${name}`;
+                const sid = String(row['学籍号'] || '').trim();
+                if (seen.has(key) || (sid && existSid.has(sid))) { skipped++; return; }
+                state.students.push({
+                    id: genUUID(),
+                    name,
+                    gender: String(row['性别'] || '').trim(),
+                    grade: cls.grade,
+                    class_name: cls.class_name,
+                    student_id: sid,
+                    ethnicity: String(row['民族'] || '').trim()
+                });
+                seen.add(key);
+                if (sid) existSid.add(sid);
+                added++;
+            });
+            if (added > 0) saveStudents();
+            toast(`导入完成：新增 ${added} 人${skipped ? `，跳过已存在 ${skipped} 人` : ''}`, 'success');
             renderStudents();
         } catch (err) { toast('导入失败：' + err.message, 'error'); }
     };
@@ -2014,7 +2074,7 @@ function renderAnalysis() {
     window._analysisClass = window._analysisClass || '全部';
     const classes = _getAllClasses();
     // 统计（按班级筛选）
-    const stu = window._analysisClass === '全部' ? state.students : state.students.filter(s => `${s.grade||''}${s.class_name||'未分班'}` === window._analysisClass);
+    const stu = window._analysisClass === '全部' ? state.students : state.students.filter(s => _classOf(s) === window._analysisClass);
     const stuIds = new Set(stu.map(s => s.id));
     let levels = { '优秀': 0, '良好': 0, '及格': 0, '不及格': 0 }, projectStats = {};
     for (let sc of state.scores) {
@@ -2038,7 +2098,7 @@ function renderAnalysis() {
 
     // 班级对比
     const classCompare = classes.map(cls => {
-        const ids = new Set(state.students.filter(s => `${s.grade||''}${s.class_name||'未分班'}` === cls).map(s => s.id));
+        const ids = new Set(state.students.filter(s => _classOf(s) === cls).map(s => s.id));
         let t = 0, p = 0;
         for (let sc of state.scores) {
             if (!ids.has(sc.student_id) || sc.project === '身高' || sc.project === '体重') continue;
