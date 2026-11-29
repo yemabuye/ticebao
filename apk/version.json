@@ -1,1 +1,1 @@
-{"versionCode":14,"versionName":"1.0.13","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.0.13：网页版计时、跳绳、仰卧起坐加上班级与男女筛选和按顺序的名单；App 每次回到前台自动同步云端，电脑上改的名单手机马上能看到。"}
+{"versionCode":15,"versionName":"1.0.14","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.0.14：登录令牌过期后自动续期并重试，不会再提示 JWT expired；只有长时间未登录导致续期也失败时，才需要重新登录一次。"}
