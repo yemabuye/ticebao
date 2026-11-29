@@ -98,6 +98,33 @@ function _markDel(kind, ids) {
     (Array.isArray(ids) ? ids : [ids]).forEach(id => { if (id) set.add(id); });
     _saveDel(kind, set);
 }
+// 业务键墓碑：同一学生同一项目只保留一条，删掉后手机再推别的 id 也一起清掉
+function _markScoreKey(studentId, project) {
+    const set = _loadDel('score_keys'); set.add(studentId + '|' + project); _saveDel('score_keys', set);
+}
+function _unmarkScoreKey(studentId, project) {
+    const set = _loadDel('score_keys'); set.delete(studentId + '|' + project); _saveDel('score_keys', set);
+}
+function _markStudentKey(name, cls) {
+    const set = _loadDel('student_keys'); set.add(String(name || '') + '|' + String(cls || '')); _saveDel('student_keys', set);
+}
+function _unmarkStudentKey(name, cls) {
+    const set = _loadDel('student_keys'); set.delete(String(name || '') + '|' + String(cls || '')); _saveDel('student_keys', set);
+}
+// 过滤掉已删除的记录（含业务键），防止任何拉取路径把它们带回来
+function _filterDeleted(kind, list) {
+    if (!Array.isArray(list)) return list;
+    const ids = _loadDel(kind);
+    if (kind === 'scores') {
+        const keys = _loadDel('score_keys');
+        return list.filter(x => !ids.has(x.id) && !keys.has(x.student_id + '|' + x.project));
+    }
+    if (kind === 'students') {
+        const keys = _loadDel('student_keys');
+        return list.filter(x => !ids.has(x.id) && !keys.has((x.name || '') + '|' + _classOf(x)));
+    }
+    return list.filter(x => !ids.has(x.id));
+}
 // ====== 请假记录（独立存储，不混入成绩，避免污染统计） ======
 function saveAbsences() {
     LS.set('tb_absences', state.absences);
@@ -794,15 +821,15 @@ async function doSignIn() {
                 
                 // 🔄 Fallback：cloudSync 报错或空时，直接用 supabase 原始查询
                 if (!sRes.data || sRes.status === 'error') {
-                    try { const { data } = await supabase.from('students').select('*'); if (data?.length > 0) { state.students = data; saveStudents(); } } catch(e) {}
+                    try { const { data } = await supabase.from('students').select('*'); if (Array.isArray(data)) { state.students = _filterDeleted('students', data); saveStudents(); } } catch(e) {}
                 } else { state.students = sRes.data; saveStudents(); }
                 
                 if (!scRes.data || scRes.status === 'error') {
-                    try { const { data } = await supabase.from('scores').select('*'); if (data?.length > 0) { state.scores = data; saveScores(); } } catch(e) {}
+                    try { const { data } = await supabase.from('scores').select('*'); if (Array.isArray(data)) { state.scores = _filterDeleted('scores', data); saveScores(); } } catch(e) {}
                 } else { state.scores = scRes.data; saveScores(); }
                 
                 if (!aRes.data || aRes.status === 'error') {
-                    try { const { data } = await supabase.from('absences').select('*'); if (data?.length > 0) { state.absences = data; saveAbsences(); } } catch(e) {}
+                    try { const { data } = await supabase.from('absences').select('*'); if (Array.isArray(data)) { state.absences = _filterDeleted('absences', data); saveAbsences(); } } catch(e) {}
                 } else { state.absences = aRes.data; saveAbsences(); }
                 
                 const total = state.students.length + state.scores.length + state.absences.length;
@@ -1034,13 +1061,31 @@ function genUUID() {
     });
 }
 
-function addStudent(s) { s.id = genUUID(); state.students.push(s); saveStudents(); }
+function addStudent(s) { s.id = genUUID(); const n = _normClass(s.grade, s.class_name); s.grade = n.grade; s.class_name = n.class_name; _unmarkStudentKey(s.name, _classOf(s)); state.students.push(s); saveStudents(); }
 function deleteStudent(id) {
+    const stu = state.students.find(s => s.id === id);
+    const myScores = state.scores.filter(sc => sc.student_id === id);
+    if (stu) _markStudentKey(stu.name, _classOf(stu));
     _markDel('students', id);
-    _markDel('scores', state.scores.filter(sc => sc.student_id === id).map(sc => sc.id));
+    _markDel('scores', myScores.map(sc => sc.id));
+    myScores.forEach(sc => _markScoreKey(sc.student_id, sc.project));
     _markDel('absences', state.absences.filter(a => a.student_id === id).map(a => a.id));
-    state.students = state.students.filter(s => s.id !== id); state.scores = state.scores.filter(sc => sc.student_id !== id); state.absences = state.absences.filter(a => a.student_id !== id); saveStudents(); saveScores(); saveAbsences(); }
+    state.students = state.students.filter(s => s.id !== id); state.scores = state.scores.filter(sc => sc.student_id !== id); state.absences = state.absences.filter(a => a.student_id !== id); saveStudents(); saveScores(); saveAbsences();
+    // 立即删云端，失败会明确提示原因
+    if (window.SB && SB.ready() && typeof supabase !== 'undefined') {
+        supabase.from('scores').delete().eq('student_id', id)
+            .then(() => supabase.from('absences').delete().eq('student_id', id))
+            .then(() => supabase.from('students').delete().eq('id', id))
+            .then(({ error }) => {
+                if (error) toast('云端删除失败：' + error.message, 'error');
+                else toast('已从云端删除', 'success');
+            })
+            .catch(err => toast('云端删除失败：' + err.message, 'error'));
+    }
+}
 function saveScore(studentId, project, value, unit = '') {
+    // 重新录入就是恢复这一项，先取消业务键墓碑
+    _unmarkScoreKey(studentId, project);
     // 同一学生同一项目旧记录被替换，旧 id 记入墓碑，避免云端旧行又被合并回来
     _markDel('scores', state.scores.filter(sc => sc.student_id === studentId && sc.project === project).map(sc => sc.id));
     state.scores = state.scores.filter(sc => !(sc.student_id === studentId && sc.project === project));
@@ -1067,7 +1112,7 @@ function saveScore(studentId, project, value, unit = '') {
         }
     }
 }
-function clearAll() { if (!confirm('确定要清空所有学生和成绩数据吗？此操作不可恢复！')) return; _markDel('students', state.students.map(s => s.id)); _markDel('scores', state.scores.map(s => s.id)); _markDel('absences', state.absences.map(a => a.id)); state.students = []; state.scores = []; state.absences = []; saveStudents(); saveScores(); saveAbsences(); toast('已清空', 'success'); renderHome(); }
+function clearAll() { if (!confirm('确定要清空所有学生和成绩数据吗？此操作不可恢复！')) return; _markDel('students', state.students.map(s => s.id)); state.students.forEach(s => _markStudentKey(s.name, _classOf(s))); _markDel('scores', state.scores.map(s => s.id)); state.scores.forEach(s => _markScoreKey(s.student_id, s.project)); _markDel('absences', state.absences.map(a => a.id)); state.students = []; state.scores = []; state.absences = []; saveStudents(); saveScores(); saveAbsences(); toast('已清空', 'success'); renderHome(); }
 
 // ============================================
 // 50米跑多跑道秒表
@@ -1265,7 +1310,9 @@ function timerBackToRun() {
 
 function timerResetAll() {
     if (!confirm('确定要清空所有计时和50米跑成绩吗？此操作不可恢复！')) return;
-    _markDel('scores', state.scores.filter(sc => sc.project === '50米跑').map(sc => sc.id));
+    const removedScores = state.scores.filter(sc => sc.project === '50米跑');
+    _markDel('scores', removedScores.map(sc => sc.id));
+    removedScores.forEach(sc => _markScoreKey(sc.student_id, sc.project));
     _markDel('absences', state.absences.filter(a => a.project === '50米跑').map(a => a.id));
     state.scores = state.scores.filter(sc => sc.project !== '50米跑');
     state.absences = state.absences.filter(a => a.project !== '50米跑');
@@ -1507,7 +1554,7 @@ function renderSavedEnduranceList() {
 
 function enduranceDeleteScore(scoreId) {
     if (!confirm('确定删除这条耐力跑成绩吗？')) return;
-    _markDel('scores', scoreId);
+    _markDel('scores', scoreId); const _sc = state.scores.find(sc => sc.id === scoreId); if (_sc) _markScoreKey(_sc.student_id, _sc.project);
     state.scores = state.scores.filter(sc => sc.id !== scoreId);
     saveScores();
     toast('已删除', 'success');
@@ -1556,7 +1603,9 @@ function enduranceBackToRun() { endurancePhase = 'running'; renderEndurance(); }
 
 function enduranceResetAll() {
     if (!confirm('确定要清空所有计时和耐力跑成绩吗？此操作不可恢复！')) return;
-    _markDel('scores', state.scores.filter(sc => sc.project === ENDURANCE_PROJECT).map(sc => sc.id));
+    const removedScores = state.scores.filter(sc => sc.project === ENDURANCE_PROJECT);
+    _markDel('scores', removedScores.map(sc => sc.id));
+    removedScores.forEach(sc => _markScoreKey(sc.student_id, sc.project));
     _markDel('absences', state.absences.filter(a => a.project === '耐力跑').map(a => a.id));
     state.scores = state.scores.filter(sc => sc.project !== ENDURANCE_PROJECT);
     state.absences = state.absences.filter(a => a.project !== '耐力跑');
@@ -1886,8 +1935,11 @@ function deleteClass(label) {
     const ids = state.students.filter(s => _classOf(s) === label).map(s => s.id);
     if (ids.length === 0) { toast('这个班已经没有学生了', 'error'); return; }
     if (!confirm(`确认删除「${label}」以及该班 ${ids.length} 名学生和他们的成绩吗？`)) return;
+    state.students.filter(s => ids.includes(s.id)).forEach(s => _markStudentKey(s.name, _classOf(s)));
     _markDel('students', ids);
-    _markDel('scores', state.scores.filter(sc => ids.includes(sc.student_id)).map(sc => sc.id));
+    const myScores = state.scores.filter(sc => ids.includes(sc.student_id));
+    _markDel('scores', myScores.map(sc => sc.id));
+    myScores.forEach(sc => _markScoreKey(sc.student_id, sc.project));
     _markDel('absences', state.absences.filter(a => ids.includes(a.student_id)).map(a => a.id));
     state.students = state.students.filter(s => !ids.includes(s.id));
     state.scores = state.scores.filter(sc => !ids.includes(sc.student_id));
@@ -1935,6 +1987,7 @@ function importExcel(file) {
                     student_id: sid,
                     ethnicity: String(row['民族'] || '').trim()
                 });
+                _unmarkStudentKey(name, `${cls.grade}${cls.class_name || '未分班'}`);
                 seen.add(key);
                 if (sid) existSid.add(sid);
                 added++;
@@ -2064,9 +2117,19 @@ function deleteScoreById(id) {
     const stu = state.students.find(s => s.id === sc.student_id);
     if (!confirm(`确定删除 ${stu ? stu.name : ''} 的「${sc.project}」成绩吗？`)) return;
     _markDel('scores', id);
+    _markScoreKey(sc.student_id, sc.project);
     state.scores = state.scores.filter(x => x.id !== id);
     saveScores();
     toast('已删除，并会从云端移除', 'success');
+    // 立即从云端删除这个学生的这一项（连重复行一起清掉），失败会提示原因
+    if (window.SB && SB.ready() && typeof supabase !== 'undefined') {
+        supabase.from('scores').delete().eq('student_id', sc.student_id).eq('project', sc.project)
+            .then(({ error }) => {
+                if (error) toast('云端删除失败：' + error.message, 'error');
+                else toast('已删除并同步云端', 'success');
+            })
+            .catch(err => toast('云端删除失败：' + err.message, 'error'));
+    }
     renderScoreManageList();
 }
 
@@ -2927,7 +2990,7 @@ function beep(freq = 880, duration = 200) { try { const ctx = new (window.AudioC
             if (!sRes.data || sRes.status === 'error') {
                 try {
                     const { data } = await supabase.from('students').select('*');
-                    if (data && data.length > 0) { state.students = data; saveStudents(); }
+                    if (Array.isArray(data)) { state.students = _filterDeleted('students', data); saveStudents(); }
                     console.log('[体测宝] Fallback: 直接拉到学生', data?.length, '条');
                 } catch(e) { console.warn('[体测宝] Fallback 学生失败:', e.message); }
             } else {
@@ -2937,7 +3000,7 @@ function beep(freq = 880, duration = 200) { try { const ctx = new (window.AudioC
             if (!scRes.data || scRes.status === 'error') {
                 try {
                     const { data } = await supabase.from('scores').select('*');
-                    if (data && data.length > 0) { state.scores = data; saveScores(); }
+                    if (Array.isArray(data)) { state.scores = _filterDeleted('scores', data); saveScores(); }
                     console.log('[体测宝] Fallback: 直接拉到成绩', data?.length, '条');
                 } catch(e) { console.warn('[体测宝] Fallback 成绩失败:', e.message); }
             } else {
@@ -2947,7 +3010,7 @@ function beep(freq = 880, duration = 200) { try { const ctx = new (window.AudioC
             if (!aRes.data || aRes.status === 'error') {
                 try {
                     const { data } = await supabase.from('absences').select('*');
-                    if (data && data.length > 0) { state.absences = data; saveAbsences(); }
+                    if (Array.isArray(data)) { state.absences = _filterDeleted('absences', data); saveAbsences(); }
                 } catch(e) {}
             } else {
                 state.absences = aRes.data; saveAbsences();
