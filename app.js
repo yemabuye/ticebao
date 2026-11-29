@@ -241,6 +241,7 @@ function navigate(view) {
         case 'sitflex': renderSingleEntry('坐位体前屈','sitflex','cm'); break;
         case 'rollcall': renderRollCall(); break;
         case 'students': renderStudents(); break;
+        case 'scores': renderScoresManage(); break;
         case 'export': renderExport(); break;
         case 'analysis': renderAnalysis(); break;
         case 'admin': renderAdmin(); break;
@@ -865,6 +866,7 @@ function renderNav(active) {
         { id: 'sitflex', label: '📐 体前屈' },
         { id: 'rollcall', label: '📢 点名' },
         { id: 'students', label: '👥 名单' },
+        { id: 'scores', label: '📝 成绩' },
         { id: 'analysis', label: '📊 分析' },
         { id: 'export', label: '📤 导出' },
     ];
@@ -1915,6 +1917,97 @@ function analyzeStudent(student) {
     let bmi = null;
     if (hSc && wSc) bmi = calcBMI(student.grade, student.gender, { height: hSc.value, weight: wSc.value });
     return { results, bmi };
+}
+
+// ============================================
+// 成绩管理：查看 / 删除 / 补录
+// ============================================
+const SCORE_UNITS = {
+    '身高': 'cm', '体重': 'kg', '肺活量': 'ml', '50米跑': '秒', '坐位体前屈': 'cm',
+    '一分钟跳绳': '次', '一分钟仰卧起坐': '次', '50米×8往返跑': '秒', '立定跳远': 'cm',
+    '耐力跑': '秒', '仰卧起坐引体': '次'
+};
+function _scoreProjects(s) {
+    const list = ['身高', '体重'];
+    const g = (GRADE_MAP[s.grade] && GRADE_MAP[s.grade].projects) || [];
+    g.forEach(p => { if (p !== 'BMI' && !list.includes(p)) list.push(p); });
+    return list;
+}
+function _scoreLabel(p, s) {
+    if (p === '仰卧起坐引体') return s.gender === '男' ? '引体向上' : '一分钟仰卧起坐';
+    if (p === '耐力跑') return '耐力跑（800/1000米）';
+    return p;
+}
+function renderScoresManage() {
+    window._entryReload = () => renderScoresManage();
+    document.getElementById('app').innerHTML = renderNav('scores') + `
+    <div class="container">
+        ${_classFilterBar()}
+        ${_genderBar()}
+        <div class="card">
+            <div class="h2">📝 成绩查看 / 删除 / 补录</div>
+            <div class="text-muted" style="font-size:12px;">直接改数字就是补录或修改；点右侧 🗑 删除这一项；删除和补录都会同步到手机</div>
+        </div>
+        <div id="score-manage-list"></div>
+    </div>`;
+    renderScoreManageList();
+}
+function renderScoreManageList() {
+    const el = document.getElementById('score-manage-list');
+    if (!el) return;
+    if (state.students.length === 0) { el.innerHTML = '<div class="card"><div class="empty">请先导入学生名单</div></div>'; return; }
+    const list = _getFilteredStudents();
+    if (list.length === 0) { el.innerHTML = '<div class="card"><div class="empty">当前筛选没有学生</div></div>'; return; }
+    const byClass = {};
+    list.forEach(s => { const key = `${s.grade || ''}${s.class_name || '未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    el.innerHTML = Object.entries(byClass).map(([cls, arr]) => `
+        <div class="card">
+            <div class="group-header" style="margin-top:0;">${cls}（${arr.length}人）</div>
+            ${arr.map(s => {
+                const projects = _scoreProjects(s);
+                const done = projects.filter(p => state.scores.some(sc => sc.student_id === s.id && sc.project === p && sc.value !== '' && sc.value !== null)).length;
+                return `<div style="padding:10px 0;border-bottom:1px solid #e5e7eb;">
+                    <div style="font-weight:700;font-size:14px;">${s.name}
+                        <span style="font-size:11px;color:var(--text-muted);font-weight:400;">${s.gender || ''}</span>
+                        <span class="badge badge-pass" style="font-size:10px;margin-left:6px;">已录 ${done}/${projects.length}</span>
+                    </div>
+                    ${projects.map(p => {
+                        const sc = state.scores.find(x => x.student_id === s.id && x.project === p);
+                        const unit = SCORE_UNITS[p] || '';
+                        const val = sc && sc.value !== null && sc.value !== undefined ? sc.value : '';
+                        return `<div class="score-input-row" style="padding:6px 0;">
+                            <div class="score-name" style="font-size:13px;">${_scoreLabel(p, s)} <span style="font-size:11px;color:var(--text-muted);">${unit}</span></div>
+                            <input class="score-input-box ${val !== '' ? 'filled' : ''}" inputmode="decimal" placeholder="未录" value="${val}"
+                                onchange="scoreManageSave('${s.id}','${p}',this.value,'${unit}')">
+                            <span class="score-level" id="sl-${s.id}-${p}"></span>
+                            ${sc ? `<button class="btn btn-sm btn-ghost" style="padding:4px 8px;font-size:12px;color:#dc2626;" onclick="deleteScoreById('${sc.id}')">🗑</button>` : '<span style="width:34px;"></span>'}
+                        </div>`;
+                    }).join('')}
+                </div>`;
+            }).join('')}
+        </div>`).join('');
+    list.forEach(s => _scoreProjects(s).forEach(p => {
+        const sc = state.scores.find(x => x.student_id === s.id && x.project === p);
+        if (sc && sc.value !== '' && sc.value !== null) showLevelBadge(s.id, p, sc.value);
+    }));
+}
+function scoreManageSave(studentId, project, value, unit) {
+    const v = String(value).trim();
+    if (!v) return;
+    saveScore(studentId, project, v, unit);
+    toast('已保存，正在同步', 'success');
+    renderScoreManageList();
+}
+function deleteScoreById(id) {
+    const sc = state.scores.find(x => x.id === id);
+    if (!sc) return;
+    const stu = state.students.find(s => s.id === sc.student_id);
+    if (!confirm(`确定删除 ${stu ? stu.name : ''} 的「${sc.project}」成绩吗？`)) return;
+    _markDel('scores', id);
+    state.scores = state.scores.filter(x => x.id !== id);
+    saveScores();
+    toast('已删除，并会从云端移除', 'success');
+    renderScoreManageList();
 }
 
 function renderAnalysis() {
