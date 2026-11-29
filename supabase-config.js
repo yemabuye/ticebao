@@ -143,24 +143,18 @@ async function cloudSyncStudents(localStudents) {
             .in('teacher_uuid', uuids);
         if (fetchErr) throw fetchErr;
 
-        // 用上次同步的云端 id 快照识别「本机已删除」的学生，同时删掉云端
-        const prevStudentIds = (() => {
-            try { return JSON.parse(localStorage.getItem('tb_cloud_student_ids') || '[]'); } catch (e) { return []; }
+        // 应用删除墓碑：本机删掉的学生，云端也删，并且永远不再合并回来
+        const delStudents = (() => {
+            try { return new Set(JSON.parse(localStorage.getItem('tb_del_students') || '[]')); } catch (e) { return new Set(); }
         })();
-        const localStudentIdSet = new Set(localStudents.map(s => s.id));
-        const cloudStudentIdSet = new Set((cloudStudents || []).map(cs => cs.id));
-        const removedStudentIds = prevStudentIds.filter(id => !localStudentIdSet.has(id) && cloudStudentIdSet.has(id));
-        let cloudStudentList = cloudStudents || [];
-        if (removedStudentIds.length > 0) {
-            await supabase.from('scores').delete().in('student_id', removedStudentIds);
-            await supabase.from('absences').delete().in('student_id', removedStudentIds);
-            const { error } = await supabase.from('students').delete().in('id', removedStudentIds);
+        let cloudStudentList = (cloudStudents || []).filter(cs => !delStudents.has(cs.id));
+        const purgeStudentIds = (cloudStudents || []).filter(cs => delStudents.has(cs.id)).map(cs => cs.id);
+        if (purgeStudentIds.length > 0) {
+            await supabase.from('scores').delete().in('student_id', purgeStudentIds);
+            await supabase.from('absences').delete().in('student_id', purgeStudentIds);
+            const { error } = await supabase.from('students').delete().in('id', purgeStudentIds);
             if (error) console.warn('[Supabase] 学生删除失败:', error.message);
-            else cloudStudentList = cloudStudentList.filter(cs => !removedStudentIds.includes(cs.id));
-            cloudStudentIdSet.clear();
-            cloudStudentList.forEach(cs => cloudStudentIdSet.add(cs.id));
         }
-        localStorage.setItem('tb_cloud_student_ids', JSON.stringify([...cloudStudentIdSet]));
 
         // 云端优先：学生信息以云端为准，本地独有的补进去（实现网站改动能推到 App）
         const cloudList = cloudStudentList.map(cs => ({
@@ -219,22 +213,16 @@ async function cloudSyncScores(localScores) {
             .in('teacher_uuid', uuids);
         if (fetchErr) throw fetchErr;
 
-        // 用上次同步的云端 id 快照识别「本机已删除」的成绩，同时删掉云端
-        const prevScoreIds = (() => {
-            try { return JSON.parse(localStorage.getItem('tb_cloud_score_ids') || '[]'); } catch (e) { return []; }
+        // 应用删除墓碑：本机删掉的成绩，云端也删，并且永远不再合并回来
+        const delScores = (() => {
+            try { return new Set(JSON.parse(localStorage.getItem('tb_del_scores') || '[]')); } catch (e) { return new Set(); }
         })();
-        const localScoreIdSet = new Set(localScores.map(s => s.id));
-        const cloudScoreIdSet = new Set((cloudScores || []).map(cs => cs.id));
-        const removedScoreIds = prevScoreIds.filter(id => !localScoreIdSet.has(id) && cloudScoreIdSet.has(id));
-        let cloudScoreList = cloudScores || [];
-        if (removedScoreIds.length > 0) {
-            const { error } = await supabase.from('scores').delete().in('id', removedScoreIds);
+        let cloudScoreList = (cloudScores || []).filter(cs => !delScores.has(cs.id));
+        const purgeScoreIds = (cloudScores || []).filter(cs => delScores.has(cs.id)).map(cs => cs.id);
+        if (purgeScoreIds.length > 0) {
+            const { error } = await supabase.from('scores').delete().in('id', purgeScoreIds);
             if (error) console.warn('[Supabase] 成绩删除失败:', error.message);
-            else cloudScoreList = cloudScoreList.filter(cs => !removedScoreIds.includes(cs.id));
-            cloudScoreIdSet.clear();
-            cloudScoreList.forEach(cs => cloudScoreIdSet.add(cs.id));
         }
-        localStorage.setItem('tb_cloud_score_ids', JSON.stringify([...cloudScoreIdSet]));
 
         // 成绩按「学生 + 项目」唯一，录入时间新的胜出（实现双向互通）
         const keyOf = s => s.student_id + '|' + s.project;
@@ -310,33 +298,38 @@ async function cloudSyncAbsences(localAbsences) {
             .in('teacher_uuid', uuids);
         if (fetchErr) throw fetchErr;
 
-        const localIds = new Set(localAbsences.map(a => a.id));
-        const cloudIds = new Set((cloudAbs || []).map(a => a.id));
-
-        // 云端有但本地没有 → 已撤销，删除
-        const toDelete = (cloudAbs || []).filter(a => !localIds.has(a.id)).map(a => a.id);
-        if (toDelete.length > 0) {
-            const { error } = await supabase.from('absences').delete().in('id', toDelete);
+        // 应用删除墓碑：本机删掉的请假，云端也删，不再合并回来
+        const delAbs = (() => {
+            try { return new Set(JSON.parse(localStorage.getItem('tb_del_absences') || '[]')); } catch (e) { return new Set(); }
+        })();
+        let cloudAbsList = (cloudAbs || []).filter(a => !delAbs.has(a.id));
+        const purgeAbsIds = (cloudAbs || []).filter(a => delAbs.has(a.id)).map(a => a.id);
+        if (purgeAbsIds.length > 0) {
+            const { error } = await supabase.from('absences').delete().in('id', purgeAbsIds);
             if (error) console.warn('[Supabase] 请假删除失败:', error.message);
         }
 
-        // 本地有但云端没有 → 新增
-        const toInsert = localAbsences
-            .filter(a => !cloudIds.has(a.id))
-            .map(a => ({
-                id: a.id,
-                teacher_uuid: teacherUuid,
-                student_id: a.student_id,
-                project: a.project,
-                date: a.date,
-                note: a.note || null,
-            }));
+        // 云端优先：云端有的先用，本地独有的补上去（手机记的请假也能同步过来）
+        const cloudAbsMap = cloudAbsList.map(a => ({ id: a.id, student_id: a.student_id, project: a.project, date: a.date, note: a.note || '' }));
+        const cloudIdSet = new Set(cloudAbsMap.map(a => a.id));
+        const localOnlyAbs = localAbsences.filter(a => !cloudIdSet.has(a.id));
+        const mergedAbs = cloudAbsMap.concat(localOnlyAbs);
+
+        // 本地独有的推送到云端
+        const toInsert = localOnlyAbs.map(a => ({
+            id: a.id,
+            teacher_uuid: teacherUuid,
+            student_id: a.student_id,
+            project: a.project,
+            date: a.date,
+            note: a.note || null,
+        }));
         if (toInsert.length > 0) {
             const { error } = await supabase.from('absences').upsert(toInsert);
             if (error) console.warn('[Supabase] 请假推送失败:', error.message);
         }
 
-        return { status: 'synced', count: localAbsences.length, data: localAbsences };
+        return { status: 'synced', count: mergedAbs.length, data: mergedAbs };
     } catch (err) {
         console.warn('[Supabase] 请假同步失败（如果没建 absences 表可忽略）:', err.message);
         return { status: 'offline', count: 0 };
