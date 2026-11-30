@@ -29,6 +29,7 @@ input, select { font-family: inherit; outline: none; }
 /* ====== 通用组件 ====== */
 .container { max-width: 800px; margin: 0 auto; padding: 16px; }
 .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; margin-bottom: 16px; }
+        .card-disabled { opacity: .45; filter: grayscale(1); }
 .btn { padding: 12px 20px; border-radius: 8px; font-size: 16px; font-weight: 500; transition: all 0.2s; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .btn:active { transform: scale(0.97); }
 .btn-primary { background: var(--primary); color: white; }
@@ -182,6 +183,6 @@ input, select { font-family: inherit; outline: none; }
 <script src="scoring_tables.js?v=20261118a"></script>
 <script src="advice-knowledge.js?v=20261118a"></script>
 <script src="qrcode.min.js"></script>
-<script src="app.js?v=20261130a"></script>
+<script src="app.js?v=20261130b"></script>
 </body>
 </html>
