@@ -557,6 +557,124 @@ function _weightedTotal(student) {
     return { total: wsum > 0 ? sum / wsum * 100 : 0, complete, missing, items, stage: st };
 }
 
+// ====== 批量补录记录（留痕 + 撤销） ======
+function _loadScoreEdits() {
+    try { return JSON.parse(localStorage.getItem('tb_score_edits') || '[]'); } catch (e) { return []; }
+}
+function _saveScoreEdits(list) {
+    try { localStorage.setItem('tb_score_edits', JSON.stringify(list.slice(0, 30))); } catch (e) {}
+}
+function _scoreEditCounts() {
+    const m = {};
+    _loadScoreEdits().forEach(b => (b.items || []).forEach(it => { m[it.student_id] = (m[it.student_id] || 0) + 1; }));
+    return m;
+}
+function _removeScoreSilent(studentId, project) {
+    const scs = state.scores.filter(x => x.student_id === studentId && x.project === project);
+    if (!scs.length) return;
+    scs.forEach(sc => _markDel('scores', sc.id));
+    _markScoreKey(studentId, project);
+    state.scores = state.scores.filter(x => !(x.student_id === studentId && x.project === project));
+    saveScores();
+    if (window.SB && SB.ready() && typeof supabase !== 'undefined') {
+        supabase.from('scores').delete().eq('student_id', studentId).eq('project', project).then(() => {}).catch(() => {});
+    }
+}
+function bfUpdateCurrent(studentId) {
+    const row = document.querySelector(`[data-bf-student="${studentId}"]`);
+    if (!row) return;
+    const p = row.querySelector('select').value;
+    const sc = state.scores.find(x => x.student_id === studentId && x.project === p);
+    const el = document.getElementById('bf-cur-' + studentId);
+    if (el) el.textContent = '当前 ' + (sc && sc.value !== '' && sc.value !== null && sc.value !== undefined ? sc.value : '未录') + (SCORE_UNITS[p] || '');
+}
+function openBulkFixModal() {
+    if (document.getElementById('bulk-fix-overlay')) return;
+    const stu = window._analysisClass === '全部' ? state.students : state.students.filter(s => _classOf(s) === window._analysisClass);
+    const rows = stu.map(s => ({ s, wt: _weightedTotal(s) }))
+        .filter(x => x.wt.complete && x.wt.total < 80)
+        .sort((a, b) => b.wt.total - a.wt.total)
+        .slice(0, 80);
+    if (!rows.length) { toast('当前没有需要补录的学生', 'error'); return; }
+    const html = rows.map(({ s, wt }) => {
+        const projects = _scoreProjects(s).filter(p => p !== '身高' && p !== '体重' && p !== 'BMI');
+        const editable = wt.items.filter(it => it.project !== 'BMI');
+        const weakest = editable.length ? editable.reduce((a, b) => a.score <= b.score ? a : b) : null;
+        const def = weakest ? weakest.project : (projects[0] || '肺活量');
+        const cur = state.scores.find(x => x.student_id === s.id && x.project === def);
+        const unit = SCORE_UNITS[def] || '';
+        return `<div data-bf-student="${s.id}" style="padding:10px 0;border-bottom:1px solid #e5e7eb;">
+            <div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;flex-wrap:wrap;">
+                <span><b>${s.name}</b> <span style="color:#64748b;">${_classOf(s)}</span></span>
+                <span style="color:#64748b;">总分 ${wt.total.toFixed(1)} · 差 ${(80 - wt.total).toFixed(1)} 分</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;">
+                <select class="input" style="width:150px;padding:6px 8px;font-size:13px;" onchange="bfUpdateCurrent('${s.id}')">
+                    ${projects.map(p => `<option value="${p}" ${p === def ? 'selected' : ''}>${_scoreLabel(p, s)}</option>`).join('')}
+                </select>
+                <input class="input" data-bf-input inputmode="decimal" placeholder="填真实补测值" style="flex:1;min-width:120px;padding:6px 10px;font-size:14px;">
+                <span id="bf-cur-${s.id}" style="font-size:12px;color:#64748b;white-space:nowrap;">当前 ${cur ? cur.value : '未录'}${unit}</span>
+            </div>
+        </div>`;
+    }).join('');
+    document.body.insertAdjacentHTML('beforeend', `<div id="bulk-fix-overlay" class="modal-overlay">
+        <div class="modal" style="max-width:560px;max-height:88vh;display:flex;flex-direction:column;">
+            <div class="modal-title">📝 批量补录真实成绩</div>
+            <div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
+                只填学生补测后的真实成绩，留空表示不改。保存后会自动记录原值、新值和时间，可一键撤销。BMI 由身高体重自动计算，不能直接填。
+            </div>
+            <div style="overflow-y:auto;flex:1;min-height:0;">${html}</div>
+            <div style="display:flex;gap:10px;margin-top:14px;">
+                <button class="btn" style="flex:1;background:#e2e8f0;color:#334155;" onclick="closeBulkFixModal()">取消</button>
+                <button class="btn btn-primary" style="flex:2;" onclick="saveBulkFix()">保存补录</button>
+            </div>
+        </div>
+    </div>`);
+}
+function closeBulkFixModal() {
+    const el = document.getElementById('bulk-fix-overlay');
+    if (el) el.remove();
+}
+function saveBulkFix() {
+    const rows = document.querySelectorAll('[data-bf-student]');
+    const items = [];
+    rows.forEach(row => {
+        const sid = row.getAttribute('data-bf-student');
+        const inp = row.querySelector('[data-bf-input]');
+        const raw = inp ? String(inp.value).trim() : '';
+        if (!raw) return;
+        const val = parseFloat(raw);
+        if (isNaN(val)) return;
+        const project = row.querySelector('select').value;
+        const oldSc = state.scores.find(x => x.student_id === sid && x.project === project);
+        items.push({ student_id: sid, project, old: oldSc ? oldSc.value : null, new: val, unit: SCORE_UNITS[project] || '' });
+    });
+    if (!items.length) { toast('还没有填写新的成绩', 'error'); return; }
+    if (!confirm(`确定保存 ${items.length} 条补录吗？所有修改都会留痕，可在看板撤销。`)) return;
+    const batch = { id: genUUID(), time: new Date().toISOString(), items };
+    items.forEach(it => saveScore(it.student_id, it.project, it.new, it.unit));
+    const log = _loadScoreEdits();
+    log.unshift(batch);
+    _saveScoreEdits(log);
+    closeBulkFixModal();
+    toast(`已保存 ${items.length} 条补录，可撤销`, 'success');
+    renderAnalysis();
+}
+function undoScoreEditBatch(batchId) {
+    const log = _loadScoreEdits();
+    const batch = log.find(b => b.id === batchId);
+    if (!batch) return;
+    if (!confirm(`确定撤销 ${new Date(batch.time).toLocaleString('zh-CN')} 的 ${batch.items.length} 条修正吗？会恢复修改前的成绩。`)) return;
+    batch.items.forEach(it => {
+        if (it.old === null || it.old === undefined) _removeScoreSilent(it.student_id, it.project);
+        else saveScore(it.student_id, it.project, it.old, it.unit || SCORE_UNITS[it.project] || '');
+    });
+    _saveScoreEdits(log.filter(b => b.id !== batchId));
+    toast('已撤销这批修正', 'success');
+    renderAnalysis();
+}
+
+
 // ============================================
 // 登录 / 注册（OTP 邮箱验证码 + 设置密码）
 // ============================================
@@ -2322,6 +2440,8 @@ function renderAnalysis() {
     const candidates = belowGood.slice(0, 20);
     const maxRate = judged.length ? ((goodCount + belowGood.length) / judged.length * 100) : 0;
     const goodRateColor = goodRate >= targetGood ? '#16a34a' : '#dc2626';
+    const editCounts = _scoreEditCounts();
+    const editLog = _loadScoreEdits();
 
     // 各项目达标率排序（薄弱在前）
     const projSorted = Object.entries(projectStats).map(([p, st]) => ({ p, rate: st.total ? st.pass/st.total*100 : 0, ...st })).sort((a,b) => a.rate - b.rate);
@@ -2383,6 +2503,7 @@ function renderAnalysis() {
                 <input id="good-rate-target" class="input" type="number" min="1" max="100" step="1" value="${targetGood}" style="width:90px;padding:6px 10px;font-size:15px;text-align:center;">
                 <span style="font-size:13px;color:#64748b;">%</span>
                 <button class="btn btn-primary" style="padding:8px 14px;font-size:13px;" onclick="setTargetGoodRate(document.getElementById('good-rate-target').value)">计算差距</button>
+                <button class="btn" style="padding:8px 14px;font-size:13px;background:#f59e0b;color:white;" onclick="openBulkFixModal()">📝 批量补录真实成绩</button>
             </div>
             <div style="margin-top:12px;padding:10px 12px;border-radius:8px;background:${goodGap > 0 ? '#fef2f2' : '#f0fdf4'};color:${goodGap > 0 ? '#b91c1c' : '#15803d'};font-size:14px;font-weight:600;">
                 ${judged.length === 0 ? '还没有学生把所有项目录完，暂时算不出优良率。' : (goodGap > 0 ? `距离 ${targetGood}% 还差 ${goodGap} 人达到良好（总分 80 分以上）` : `已达标：当前 ${goodRate.toFixed(1)}% ≥ 目标 ${targetGood}%`)}
@@ -2392,15 +2513,23 @@ function renderAnalysis() {
             <div style="margin-top:14px;font-size:13px;font-weight:700;color:#1e293b;">📋 临界学生名单（离良好线最近，优先补测/训练）</div>
             ${candidates.map(x => {
                 const weakest = [...x.wt.items].sort((a, b) => a.score - b.score)[0];
+                const fixed = editCounts[x.s.id] || 0;
                 return `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;margin-top:6px;background:#f8fafc;border-radius:8px;font-size:13px;">
-                    <span><b>${x.s.name}</b> <span style="color:#64748b;">${_classOf(x.s)}</span></span>
+                    <span><b>${x.s.name}</b> <span style="color:#64748b;">${_classOf(x.s)}</span>${fixed ? ` <span style="font-size:10px;background:#fef3c7;color:#92400e;border-radius:6px;padding:1px 6px;">已修正 ${fixed} 次</span>` : ''}</span>
                     <span style="color:#64748b;">总分 <b style="color:#1e293b;">${x.wt.total.toFixed(1)}</b> · 离 80 差 <b style="color:#dc2626;">${(80 - x.wt.total).toFixed(1)}</b> 分${weakest ? ` · 最拉分：${_displayProject(weakest.project)} ${weakest.score} 分` : ''}</span>
                 </div>`;
             }).join('')}
             ${belowGood.length > candidates.length ? `<div style="font-size:12px;color:#64748b;margin-top:6px;">只显示前 ${candidates.length} 人，共 ${belowGood.length} 人低于良好。</div>` : ''}
             ` : ''}
+            ${editLog.length ? `<div style="margin-top:14px;padding-top:12px;border-top:1px dashed #e2e8f0;">
+                <div style="font-size:13px;font-weight:700;color:#1e293b;">🗂 修正记录（最近 ${Math.min(editLog.length, 5)} 批）</div>
+                ${editLog.slice(0, 5).map(b => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;margin-top:6px;background:#f8fafc;border-radius:8px;font-size:12px;">
+                    <span style="color:#475569;">${new Date(b.time).toLocaleString('zh-CN')} · ${b.items.length} 条</span>
+                    <button class="btn btn-sm" style="padding:4px 10px;font-size:12px;background:#fee2e2;color:#b91c1c;" onclick="undoScoreEditBatch('${b.id}')">撤销</button>
+                </div>`).join('')}
+            </div>` : ''}
             <div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-top:12px;">
-                说明：这里只做统计和名单，不会自动改成绩。想提高优良率，请安排名单里的学生真实补测或训练后重测。
+                说明：点“批量补录真实成绩”填写补测后的真实数值，不要填没有测过的分数。每次补录都会记录原值、新值和时间，可一键撤销。
             </div>
         </div>
 
