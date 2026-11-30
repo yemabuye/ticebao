@@ -1182,6 +1182,7 @@ function clearAll() { if (!confirm('确定要清空所有学生和成绩数据�
 // ============================================
 // ====== 50米跑独立计时器状态 ======
 let timerQueue = [];          // 时间队列
+let timerClaimed = new Set(); // 本次计时已认领的学生（只算本轮，不会被历史成绩干扰）
 let timerPhase = 'running';   // 'running' | 'claiming'
 let targetLaneCount = 6;      // 目标道次数（3~8 可选）
 let timerRafId = null;
@@ -1258,7 +1259,7 @@ function changeLaneCount(val) {
     renderTimer();
 }
 
-function getTimerSavedCount() { return state.scores.filter(sc => sc.project === '50米跑').length; }
+function getTimerSavedCount() { return timerClaimed.size; }
 
 function renderTimerClaimList() {
     if (state.students.length === 0) return '<div class="empty">请先导入学生名单</div>';
@@ -1281,7 +1282,7 @@ function renderTimerClaimList() {
                     ${saved ? `<span class="badge badge-pass" style="margin-left:6px;font-size:11px;">已认领</span>` : ''}
                     ${_absenceCell(s.id,'50米跑','timer')}
                 </div>
-                ${saved ? `<span style="font-family:monospace;font-weight:700;color:#059669;font-size:13px;">${saved.value.toFixed(2)}s</span>` : `<button class="btn btn-sm btn-success" style="padding:6px 10px;font-size:13px;" onclick="timerClaimToStudent('${s.id}')" ${!canClaim?'disabled':''}>⏺ 认领</button>`}
+                ${saved ? `<span style="font-family:monospace;font-weight:700;color:#059669;font-size:13px;">${saved.value.toFixed(2)}s</span><button class="btn btn-sm" style="padding:4px 8px;font-size:12px;margin-left:6px;" onclick="timerUnclaim('${s.id}')">撤销</button>` : `<button class="btn btn-sm btn-success" style="padding:6px 10px;font-size:13px;" onclick="timerClaimToStudent('${s.id}')" ${!canClaim?'disabled':''}>⏺ 认领</button>`}
             </div>`;
         }).join('')}
     `).join('');
@@ -1294,7 +1295,26 @@ function timerClaimToStudent(studentId) {
     if (!student) return;
     const q = timerQueue[savedCount];
     saveScore(studentId, '50米跑', q.seconds.toFixed(2), '秒');
+    timerClaimed.add(studentId);
     toast(`队列#${savedCount+1} ${q.display} → ${student.name} ✓`, 'success');
+    renderTimer();
+}
+
+function timerUnclaim(studentId) {
+    const sc = state.scores.find(x => x.student_id === studentId && x.project === '50米跑');
+    if (!sc) return;
+    const seconds = Number(sc.value) || 0;
+    const fromSession = timerClaimed.delete(studentId);
+    _markDel('scores', sc.id);
+    // 业务键墓碑：手机端即使还留着这条成绩，也同步不回来
+    _markScoreKey(studentId, '50米跑');
+    state.scores = state.scores.filter(x => !(x.student_id === studentId && x.project === '50米跑'));
+    saveScores();
+    if (fromSession) timerQueue.unshift({ seconds, display: seconds.toFixed(2) + 's' });
+    if (window.SB && SB.ready() && typeof supabase !== 'undefined') {
+        supabase.from('scores').delete().eq('student_id', studentId).eq('project', '50米跑').then(() => {}).catch(() => {});
+    }
+    toast(fromSession ? '已撤销认领，成绩回到队列最前面' : '已删除这条50米成绩', 'success');
     renderTimer();
 }
 
@@ -1306,6 +1326,7 @@ function timerStart() {
     state.timerRunning = true;
     // 开始新一轮计时时，清空旧队列
     timerQueue = [];
+    timerClaimed = new Set();
     renderTimer();  // ⚠️ 关键：刷新按钮disabled状态（参照 enduranceStart 的写法）
     timerTick();
     beep(880, 250);
@@ -1345,6 +1366,7 @@ function timerReset() {
     state.timerPausedAt = 0;
     state.timerStartTime = null;
     timerQueue = [];
+    timerClaimed = new Set();
     const el = document.getElementById('timer-display');
     if (el) { el.textContent = '00:00.00'; el.classList.remove('running'); }
 }
@@ -1385,6 +1407,7 @@ function timerResetAll() {
     state.timerPausedAt = 0;
     state.timerStartTime = null;
     timerQueue = [];
+    timerClaimed = new Set();
     timerPhase = 'running';
     const el = document.getElementById('timer-display');
     if (el) { el.textContent = '00:00.00'; el.classList.remove('running'); }
@@ -1398,6 +1421,7 @@ function timerFinishAll() {
     if (savedCount < timerQueue.length && !confirm(`还有 ${timerQueue.length - savedCount} 个时间未分配，确定要结束吗？`)) return;
     toast(`✅ 完成！已保存 ${savedCount} 条50米跑成绩`, 'success');
     timerQueue = [];
+    timerClaimed = new Set();
     timerPhase = 'running';
     state.timerPausedAt = 0;
     state.timerStartTime = null;
