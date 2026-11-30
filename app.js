@@ -1265,7 +1265,7 @@ function renderTimerClaimList() {
     if (state.students.length === 0) return '<div class="empty">请先导入学生名单</div>';
     const savedMap = {};
     state.scores.filter(sc => sc.project === '50米跑').forEach(sc => { savedMap[sc.student_id] = sc; });
-    const usedCount = Object.keys(savedMap).length;
+    const usedCount = timerClaimed.size; // 只算本轮已认领，历史成绩不影响本轮认领
     
     const byClass = {};
     _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
