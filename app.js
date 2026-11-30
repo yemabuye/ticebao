@@ -290,6 +290,7 @@ function navigate(view) {
         case 'height': renderHeightEntry(); break;
         case 'vital': renderSingleEntry('肺活量','vital','ml'); break;
         case 'longjump': renderSingleEntry('立定跳远','longjump','cm'); break;
+        case 'pullup': renderSingleEntry('仰卧起坐引体','pullup','次',{ label: '引体向上（男生）', onlyGender: '男' }); break;
         case 'sitflex': renderSingleEntry('坐位体前屈','sitflex','cm'); break;
         case 'rollcall': renderRollCall(); break;
         case 'students': renderStudents(); break;
@@ -554,7 +555,7 @@ function renderAppBanner() {
     <div class="card" style="background:linear-gradient(135deg,#1e3a8a,#2563eb);color:white;display:flex;align-items:center;justify-content:space-between;gap:12px;">
         <div>
             <div style="font-weight:600;font-size:14px;">📲 安卓 App 更顺手</div>
-            <div style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据双向同步 v1.0.16</div>
+            <div style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据双向同步 v1.0.17</div>
         </div>
         <div onclick="navigate('download')" style="background:white;color:#1e3a8a;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;">去下载</div>
     </div>`;
@@ -603,7 +604,7 @@ function renderDownload() {
             <b>6.</b> 装好打开，用网页同一个账号登录，数据自动同步
         </div>
         <a href="apk/ticebao-latest.apk" download style="text-decoration:none;">
-            <div class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v1.0.16</div>
+            <div class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v1.0.17</div>
         </a>
         <div class="card" style="font-size:12px;line-height:1.8;color:#475569;background:#f8fafc;margin-top:10px;">
             💡 如果下载速度慢，可以多等一会儿，或者换用手机流量再试；App 内的「立即更新」已改成多线程下载，会明显更快。
@@ -1039,6 +1040,7 @@ function renderHome() {
             <div class="card" onclick="navigate('height')" style="cursor:pointer;"><div style="font-size:24px;">📏</div><div style="font-weight:600;margin-top:6px;">身高体重</div><div class="text-muted" style="font-size:12px;">自动计算 BMI</div></div>
             <div class="card" onclick="navigate('vital')" style="cursor:pointer;"><div style="font-size:24px;">💨</div><div style="font-weight:600;margin-top:6px;">肺活量</div><div class="text-muted" style="font-size:12px;">成绩录入</div></div>
             <div class="card" onclick="navigate('longjump')" style="cursor:pointer;"><div style="font-size:24px;">🦘</div><div style="font-weight:600;margin-top:6px;">立定跳远</div><div class="text-muted" style="font-size:12px;">成绩录入</div></div>
+            <div class="card" onclick="navigate('pullup')" style="cursor:pointer;"><div style="font-size:24px;">💪</div><div style="font-weight:600;margin-top:6px;">引体向上</div><div class="text-muted" style="font-size:12px;">男生成绩录入</div></div>
             <div class="card" onclick="navigate('sitflex')" style="cursor:pointer;"><div style="font-size:24px;">📐</div><div style="font-weight:600;margin-top:6px;">坐位体前屈</div><div class="text-muted" style="font-size:12px;">成绩录入</div></div>
             <div class="card" onclick="navigate('rollcall')" style="cursor:pointer;"><div style="font-size:24px;">📢</div><div style="font-weight:600;margin-top:6px;">排队点名</div><div class="text-muted" style="font-size:12px;">语音播报名字</div></div>
         </div>
@@ -1859,30 +1861,33 @@ function _singleCommit(id, project, unit, val) {
 // ============================================
 // 单项目通用录入（肺活量/跳远/坐位体前屈）
 // ============================================
-function renderSingleEntry(project, navId, unit) {
-    window._entryReload = () => _renderSingle(project, unit, navId);
-    const iconMap = { '肺活量': '💨', '立定跳远': '🦘', '坐位体前屈': '📐', '50米×8往返跑': '🔁' };
+function renderSingleEntry(project, navId, unit, opts) {
+    opts = opts || {};
+    const label = opts.label || project;
+    window._entryReload = () => _renderSingle(project, unit, navId, opts);
+    const iconMap = { '肺活量': '💨', '立定跳远': '🦘', '坐位体前屈': '📐', '50米×8往返跑': '🔁', '仰卧起坐引体': '💪' };
     const icon = iconMap[project] || '📝';
     document.getElementById('app').innerHTML = renderNav(navId) + `
     <div class="container">
         ${_classFilterBar()}
         ${_genderBar()}
         <div class="card">
-            <div class="h2">${icon} ${project} 成绩录入</div>
+            <div class="h2">${icon} ${label} 成绩录入</div>
             <div class="text-muted" style="font-size:12px;margin-top:4px;">单位：${unit} · 按名单顺序录入，输完自动跳到下一位</div>
         </div>
         <div class="card" id="input-card"></div>
     </div>`;
-    _renderSingle(project, unit, navId);
+    _renderSingle(project, unit, navId, opts);
 }
-function _renderSingle(project, unit, navId) {
+function _renderSingle(project, unit, navId, opts) {
+    opts = opts || {};
     const el = document.getElementById('input-card');
     if (!el) return;
     if (state.students.length === 0) { el.innerHTML = '<div class="empty">暂无学生，请先导入名单</div>'; return; }
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
-    const existing = state.scores.find(sc => sc.project === project); // 检查有没有评分表
-    const showLevel = !!existing;
+    _getFilteredStudents()
+        .filter(s => !opts.onlyGender || s.gender === opts.onlyGender)
+        .forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
     el.innerHTML = Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}</div>${list.map(s => {
         const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === project);
         const autoJumpAt = project === '肺活量' ? 4 : 3;
@@ -1893,7 +1898,7 @@ function _renderSingle(project, unit, navId) {
             <span class="score-level" id="sl-${s.id}-${project}"></span>
         </div>`;
     }).join('')}`).join('');
-    if (showLevel) state.students.forEach(s => { const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === project); if (sc) showLevelBadge(s.id, project, sc.value); });
+    state.students.forEach(s => { const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === project); if (sc) showLevelBadge(s.id, project, sc.value); });
 }
 function showLevelBadge(studentId, project, value) {
     const el = document.getElementById(`sl-${studentId}-${project}`);
