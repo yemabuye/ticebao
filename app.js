@@ -1061,10 +1061,13 @@ async function manualSync() {
 }
 
 function renderHome() {
+    window._entryReload = () => renderHome();
     document.getElementById('app').innerHTML = renderNav('home') + `
     <div class="container">
         ${renderAnnouncement()}
         ${renderAppBanner()}
+        ${_classFilterBar()}
+        ${_genderBar()}
         <div class="h2">📋 快速开始</div>
         <div class="card" style="background:linear-gradient(135deg,#2563eb,#1d4ed8);color:white;">
             <div style="font-size:18px;font-weight:600;">⏱️ 50米跑计时</div>
