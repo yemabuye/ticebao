@@ -1,1 +1,1 @@
-{"versionCode":20,"versionName":"1.0.19","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.0.19：修复重复成绩问题，同一学生同一项目只保留最新一条，保存时自动清理云端旧记录；成绩数据已备份，不会丢失。"}
+{"versionCode":21,"versionName":"1.0.20","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.0.20：50米跑认领流程优化，认领后成绩保留可核对，没有待认领成绩时可手填；点保存后已测学生从名单移除，只留未测名单；未保存直接返回也不会丢成绩。"}
