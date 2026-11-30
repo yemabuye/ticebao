@@ -212,6 +212,44 @@ function _classOf(s) {
     const n = _normClass(s.grade, s.class_name);
     return `${n.grade}${n.class_name || '未分班'}`;
 }
+// ====== 年级 / 性别项目规则（国家学生体质健康标准） ======
+function _stageOf(grade) {
+    const g = String(grade || '');
+    if (/^[一二]年级/.test(g)) return 'p12';
+    if (/^[三四]年级/.test(g)) return 'p34';
+    if (/^[五六]年级/.test(g)) return 'p56';
+    return 'j';
+}
+function _projectAllowedFor(project, grade, gender) {
+    if (!grade) return true;
+    const st = _stageOf(grade);
+    if (project === '一分钟跳绳') return st !== 'j';
+    if (project === '50米×8往返跑') return st === 'p56';
+    if (project === '立定跳远' || project === '耐力跑') return st === 'j';
+    if (project === '仰卧起坐引体') return st === 'j' && gender !== '女';
+    if (project === '一分钟仰卧起坐') return (st === 'j' && gender !== '男') || st === 'p34' || st === 'p56';
+    return true;
+}
+function _homeScope() {
+    const cf = window._classFilter || '全部';
+    const base = state.students.filter(s => cf === '全部' || _classOf(s) === cf);
+    const grades = Array.from(new Set(base.map(s => s.grade || '')));
+    return { grades: grades.length ? grades : [''], gender: window._genderFilter || '全部' };
+}
+function _homeAllowed(project) {
+    if (!project) return true;
+    if (state.students.length === 0) return true;
+    const { grades, gender } = _homeScope();
+    return grades.some(g => {
+        if (gender === '男' || gender === '女') return _projectAllowedFor(project, g, gender);
+        return _projectAllowedFor(project, g, '男') || _projectAllowedFor(project, g, '女');
+    });
+}
+function _homeCard(nav, project, icon, name, desc) {
+    const ok = _homeAllowed(project);
+    const click = ok ? "navigate('" + nav + "')" : "toast('本年级没有这个测试项目','error')";
+    return '<div class="card ' + (ok ? '' : 'card-disabled') + '" onclick="' + click + '" style="cursor:pointer;"><div style="font-size:24px;">' + icon + '</div><div style="font-weight:600;margin-top:6px;">' + name + '</div><div class="text-muted" style="font-size:12px;">' + desc + '</div></div>';
+}
 function _getAllClasses() {
     const set = new Set();
     state.students.forEach(s => set.add(_classOf(s)));
@@ -555,7 +593,7 @@ function renderAppBanner() {
     <div class="card" style="background:linear-gradient(135deg,#1e3a8a,#2563eb);color:white;display:flex;align-items:center;justify-content:space-between;gap:12px;">
         <div>
             <div style="font-weight:600;font-size:14px;">📲 安卓 App 更顺手</div>
-            <div style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据双向同步 v1.0.17</div>
+            <div style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据双向同步 v1.0.18</div>
         </div>
         <div onclick="navigate('download')" style="background:white;color:#1e3a8a;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;">去下载</div>
     </div>`;
@@ -604,7 +642,7 @@ function renderDownload() {
             <b>6.</b> 装好打开，用网页同一个账号登录，数据自动同步
         </div>
         <a href="apk/ticebao-latest.apk" download style="text-decoration:none;">
-            <div class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v1.0.17</div>
+            <div class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v1.0.18</div>
         </a>
         <div class="card" style="font-size:12px;line-height:1.8;color:#475569;background:#f8fafc;margin-top:10px;">
             💡 如果下载速度慢，可以多等一会儿，或者换用手机流量再试；App 内的「立即更新」已改成多线程下载，会明显更快。
@@ -1035,7 +1073,7 @@ function renderHome() {
         </div>
         <div class="grid-2">
             <div class="card" onclick="navigate('rope')" style="cursor:pointer;"><div style="font-size:24px;">🪢</div><div style="font-weight:600;margin-top:6px;">跳绳计数</div><div class="text-muted" style="font-size:12px;">60秒倒计时 + 手动点按</div></div>
-            <div class="card" onclick="navigate('situp')" style="cursor:pointer;"><div style="font-size:24px;">🤸</div><div style="font-weight:600;margin-top:6px;">仰卧起坐</div><div class="text-muted" style="font-size:12px;">60秒计时 + 计数</div></div>
+            <div class="card" onclick="navigate('situp')" style="cursor:pointer;"><div style="font-size:24px;">🤸</div><div style="font-weight:600;margin-top:6px;">仰卧起坐（女生）</div><div class="text-muted" style="font-size:12px;">60秒计时 + 计数</div></div>
             <div class="card" onclick="navigate('endurance')" style="cursor:pointer;"><div style="font-size:24px;">🏃‍♂️</div><div style="font-weight:600;margin-top:6px;">耐力跑</div><div class="text-muted" style="font-size:12px;">800米/1000米计时</div></div>
             <div class="card" onclick="navigate('height')" style="cursor:pointer;"><div style="font-size:24px;">📏</div><div style="font-weight:600;margin-top:6px;">身高体重</div><div class="text-muted" style="font-size:12px;">自动计算 BMI</div></div>
             <div class="card" onclick="navigate('vital')" style="cursor:pointer;"><div style="font-size:24px;">💨</div><div style="font-weight:600;margin-top:6px;">肺活量</div><div class="text-muted" style="font-size:12px;">成绩录入</div></div>
@@ -1050,6 +1088,26 @@ function renderHome() {
         <div class="card" onclick="navigate('export')" style="cursor:pointer;"><div class="flex-between"><div><div style="font-weight:600;">📤 导出上报</div><div class="text-muted" style="font-size:12px;">21列标准 Excel · 直接上传国网体测网</div></div><span>→</span></div></div>
         <div class="card text-muted" style="font-size:12px;margin-top:24px;">💾 数据存储在本浏览器本地，换设备请用"导出"和"导入"功能迁移</div>
     </div>`;
+    _applyHomeGuards();
+}
+// 首页项目按年级和性别置灰：不测的项目点击提示
+function _applyHomeGuards() {
+    const map = { rope: '一分钟跳绳', situp: '一分钟仰卧起坐', pullup: '仰卧起坐引体', endurance: '耐力跑', height: '身高', vital: '肺活量', longjump: '立定跳远', sitflex: '坐位体前屈' };
+    document.querySelectorAll('#app .grid-2 > .card').forEach(card => {
+        const oc = card.getAttribute('onclick') || '';
+        const m = oc.match(/navigate\('(\w+)'\)/);
+        if (!m || !map[m[1]]) return;
+        if (!_homeAllowed(map[m[1]])) {
+            card.classList.add('card-disabled');
+            card.setAttribute('onclick', "toast('本年级没有这个测试项目','error')");
+        }
+    });
+    const bannerBtn = document.querySelector('#app .card button');
+    const timerCard = bannerBtn ? bannerBtn.closest('.card') : null;
+    if (timerCard && !_homeAllowed('50米跑')) {
+        timerCard.classList.add('card-disabled');
+        bannerBtn.setAttribute('onclick', "toast('本年级没有这个测试项目','error')");
+    }
 }
 
 function saveLS(collection, data) { LS.set('tb_' + collection, data); }
@@ -1426,9 +1484,9 @@ function renderSitup() {
     document.getElementById('app').innerHTML = renderNav('situp') + `
     <div class="container">
         ${_classFilterBar()}
-        ${_genderBar()}
         <div class="card text-center">
-            <div class="h2">🤸 一分钟仰卧起坐</div>
+            <div class="h2">🤸 一分钟仰卧起坐（女生）</div>
+            <div class="text-muted" style="font-size:12px;">本项目只显示女生名单</div>
             <div class="timer-display" id="situp-countdown" style="font-size:56px;">60</div>
             <div class="count-display" id="situp-count">0</div>
             <div class="timer-controls">
@@ -1447,7 +1505,7 @@ function renderSitup() {
 function renderSitupStudents() {
     if (state.students.length === 0) return '<div class="empty">暂无学生，请先导入名单</div>';
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().filter(s => s.gender === '女').forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
     return Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}（${list.length}人）</div>${list.map(s => {
         const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === '一分钟仰卧起坐');
         return `<div class="score-input-row"><div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''}</span></div>${_absenceCell(s.id,'一分钟仰卧起坐','situp')}<input class="score-input-box" type="number" placeholder="次数" value="${sc?.value||''}" onchange="saveScore('${s.id}','一分钟仰卧起坐',this.value,'次'); showLevel('${s.id}','一分钟仰卧起坐',this.value);"><div class="score-level" id="qlevel-${s.id}-一分钟仰卧起坐"></div></div>`;
@@ -2047,8 +2105,15 @@ const SCORE_UNITS = {
 };
 function _scoreProjects(s) {
     const list = ['身高', '体重'];
-    const g = (GRADE_MAP[s.grade] && GRADE_MAP[s.grade].projects) || [];
-    g.forEach(p => { if (p !== 'BMI' && !list.includes(p)) list.push(p); });
+    const st = _stageOf(s.grade);
+    if (st === 'j') {
+        ['肺活量', '50米跑', '立定跳远', '坐位体前屈', '耐力跑'].forEach(p => list.push(p));
+        list.push(s.gender === '男' ? '仰卧起坐引体' : '一分钟仰卧起坐');
+    } else {
+        ['肺活量', '50米跑', '坐位体前屈', '一分钟跳绳'].forEach(p => list.push(p));
+        if (st === 'p34' || st === 'p56') list.push('一分钟仰卧起坐');
+        if (st === 'p56') list.push('50米×8往返跑');
+    }
     return list;
 }
 function _scoreLabel(p, s) {
