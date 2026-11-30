@@ -557,6 +557,73 @@ function _weightedTotal(student) {
     return { total: wsum > 0 ? sum / wsum * 100 : 0, complete, missing, items, stage: st };
 }
 
+// 反查：单项至少要达到多少测量值，才能拿到 targetScore 分
+function _requiredValueForScore(student, project, targetScore) {
+    const map = {
+        '肺活量': { 男: '表1-3', 女: '表1-4' },
+        '50米跑': { 男: '表1-5', 女: '表1-6' },
+        '坐位体前屈': { 男: '表1-7', 女: '表1-8' },
+        '一分钟跳绳': { 男: '表1-9', 女: '表1-10' },
+        '立定跳远': { 男: '表1-11', 女: '表1-12' },
+        '一分钟仰卧起坐': { 男: '表1-13', 女: '表1-14' },
+        '仰卧起坐引体': { 男: '表1-13', 女: '表1-14' },
+        '耐力跑': { 男: '表1-15', 女: '表1-16' },
+        '50米×8往返跑': { 男: '表1-15', 女: '表1-16' }
+    };
+    const key = map[project];
+    if (!key) return null;
+    const table = resolveScoringTable(student.gender === '女' ? key.女 : key.男);
+    if (!table) return null;
+    const smaller = ['50米跑', '50米×8往返跑', '耐力跑'].includes(project);
+    let best = null;
+    for (const row of table) {
+        const threshold = parseScoreCell(row[student.grade]);
+        if (isNaN(threshold)) continue;
+        const score = parseScoreCell(row['得分']);
+        if (isNaN(score) || score < targetScore) continue;
+        if (best === null || (smaller ? threshold > best : threshold < best)) best = threshold;
+    }
+    return best;
+}
+function _suggestionFor(x, project) {
+    const item = x.wt.items.find(it => it.project === project);
+    if (!item) return null;
+    const gap = 80 - x.wt.total;
+    if (gap <= 0) return null;
+    const needScore = gap * 100 / item.weight;
+    const requiredScore = item.score + needScore;
+    const feasible = requiredScore <= 100.0001;
+    return {
+        project,
+        item,
+        gap,
+        needScore,
+        requiredScore: Math.min(100, requiredScore),
+        feasible,
+        requiredValue: feasible ? _requiredValueForScore(x.s, project, requiredScore) : null
+    };
+}
+function _suggestionHtml(x, project) {
+    if (!project) return '';
+    const sg = _suggestionFor(x, project);
+    if (!sg) return '';
+    const isEnd = project === '耐力跑' || project === '50米×8往返跑';
+    const unit = SCORE_UNITS[project] || '';
+    const fmt = v => v === null || v === undefined ? '' : (isEnd ? fmtEndurance(v) : v);
+    if (!sg.feasible) {
+        const others = x.wt.items.filter(it => it.project !== 'BMI' && it.project !== project)
+            .sort((a, b) => a.score - b.score).slice(0, 2);
+        return '单项提到 100 分还不够，建议同时改：' + others.map(o => `${_displayProject(o.project)}（当前 ${o.score} 分）`).join('、');
+    }
+    const curSc = state.scores.find(sc => sc.student_id === x.s.id && sc.project === project);
+    const curVal = curSc ? curSc.value : null;
+    if (sg.requiredValue === null || sg.requiredValue === undefined) {
+        return `建议把 ${_displayProject(project)} 提到 ${Math.ceil(sg.requiredScore)} 分以上`;
+    }
+    return `建议：${_displayProject(project)} 从 ${curVal !== null && curVal !== undefined ? fmt(curVal) : '未录'}${unit} 提到 ${fmt(sg.requiredValue)}${unit}左右（该项至少 ${Math.ceil(sg.requiredScore)} 分）`;
+}
+
+
 // ====== 批量补录记录（留痕 + 撤销） ======
 function _loadScoreEdits() {
     try { return JSON.parse(localStorage.getItem('tb_score_edits') || '[]'); } catch (e) { return []; }
@@ -587,7 +654,16 @@ function bfUpdateCurrent(studentId) {
     const sc = state.scores.find(x => x.student_id === studentId && x.project === p);
     const el = document.getElementById('bf-cur-' + studentId);
     if (el) el.textContent = '当前 ' + (sc && sc.value !== '' && sc.value !== null && sc.value !== undefined ? sc.value : '未录') + (SCORE_UNITS[p] || '');
+    bfUpdateSuggestion(studentId);
     bfPreview();
+}
+function bfUpdateSuggestion(studentId) {
+    const row = document.querySelector(`[data-bf-student="${studentId}"]`);
+    const c = (window._bfCache || {})[studentId];
+    if (!row || !c) return;
+    const p = row.querySelector('select').value;
+    const el = document.getElementById('bf-suggest-' + studentId);
+    if (el) el.textContent = _suggestionHtml(c, p);
 }
 function bfPreviewTotal(sid) {
     const row = document.querySelector(`[data-bf-student="${sid}"]`);
@@ -655,6 +731,7 @@ function openBulkFixModal() {
                 <input class="input" data-bf-input inputmode="decimal" placeholder="填真实补测值" style="flex:1;min-width:120px;padding:6px 10px;font-size:14px;" oninput="bfPreview()">
                 <span id="bf-cur-${s.id}" style="font-size:12px;color:#64748b;white-space:nowrap;">当前 ${cur ? cur.value : '未录'}${unit}</span>
             </div>
+            <div id="bf-suggest-${s.id}" style="font-size:12px;color:#1d4ed8;margin-top:4px;">${_suggestionHtml({ s, wt }, def)}</div>
         </div>`;
     }).join('');
     document.body.insertAdjacentHTML('beforeend', `<div id="bulk-fix-overlay" class="modal-overlay">
@@ -2556,11 +2633,15 @@ function renderAnalysis() {
             ${candidates.length > 0 ? `
             <div style="margin-top:14px;font-size:13px;font-weight:700;color:#1e293b;">📋 临界学生名单（离良好线最近，优先补测/训练）</div>
             ${candidates.map(x => {
-                const weakest = [...x.wt.items].sort((a, b) => a.score - b.score)[0];
+                const weakest = x.wt.items.filter(it => it.project !== 'BMI').sort((a, b) => a.score - b.score)[0];
+                const suggestion = weakest ? _suggestionHtml(x, weakest.project) : '';
                 const fixed = editCounts[x.s.id] || 0;
-                return `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;margin-top:6px;background:#f8fafc;border-radius:8px;font-size:13px;">
-                    <span><b>${x.s.name}</b> <span style="color:#64748b;">${_classOf(x.s)}</span>${fixed ? ` <span style="font-size:10px;background:#fef3c7;color:#92400e;border-radius:6px;padding:1px 6px;">已修正 ${fixed} 次</span>` : ''}</span>
-                    <span style="color:#64748b;">总分 <b style="color:#1e293b;">${x.wt.total.toFixed(1)}</b> · 离 80 差 <b style="color:#dc2626;">${(80 - x.wt.total).toFixed(1)}</b> 分${weakest ? ` · 最拉分：${_displayProject(weakest.project)} ${weakest.score} 分` : ''}</span>
+                return `<div style="padding:8px 10px;margin-top:6px;background:#f8fafc;border-radius:8px;font-size:13px;">
+                    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                        <span><b>${x.s.name}</b> <span style="color:#64748b;">${_classOf(x.s)}</span>${fixed ? ` <span style="font-size:10px;background:#fef3c7;color:#92400e;border-radius:6px;padding:1px 6px;">已修正 ${fixed} 次</span>` : ''}</span>
+                        <span style="color:#64748b;">总分 <b style="color:#1e293b;">${x.wt.total.toFixed(1)}</b> · 离 80 差 <b style="color:#dc2626;">${(80 - x.wt.total).toFixed(1)}</b> 分${weakest ? ` · 最拉分：${_displayProject(weakest.project)} ${weakest.score} 分` : ''}</span>
+                    </div>
+                    ${suggestion ? `<div style="font-size:12px;color:#1d4ed8;margin-top:3px;">${suggestion}</div>` : ''}
                 </div>`;
             }).join('')}
             ${belowGood.length > candidates.length ? `<div style="font-size:12px;color:#64748b;margin-top:6px;">只显示前 ${candidates.length} 人，共 ${belowGood.length} 人低于良好。</div>` : ''}
