@@ -1,1 +1,1 @@
-{"versionCode":27,"versionName":"1.2.1","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.2.1：优良率看板新增批量补录真实成绩。可按名单填写补测后的真实数值，自动记录原值、新值和时间，支持一键撤销，修改过的学生显示已修正次数。"}
+{"versionCode":28,"versionName":"1.2.2","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.2.2：批量补录升级为对照表。每行显示当前总分、离良好差多少、填新值后的预计总分，顶部实时显示预计优良率和还差人数。保存后直接覆盖原成绩并留痕，可撤销。"}
