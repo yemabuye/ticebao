@@ -587,15 +587,55 @@ function bfUpdateCurrent(studentId) {
     const sc = state.scores.find(x => x.student_id === studentId && x.project === p);
     const el = document.getElementById('bf-cur-' + studentId);
     if (el) el.textContent = '当前 ' + (sc && sc.value !== '' && sc.value !== null && sc.value !== undefined ? sc.value : '未录') + (SCORE_UNITS[p] || '');
+    bfPreview();
+}
+function bfPreviewTotal(sid) {
+    const row = document.querySelector(`[data-bf-student="${sid}"]`);
+    const cache = window._bfCache || {};
+    const c = cache[sid];
+    if (!row || !c) return c ? c.wt.total : 0;
+    const project = row.querySelector('select').value;
+    const raw = (row.querySelector('[data-bf-input]')?.value || '').trim();
+    if (!raw) return c.wt.total;
+    const val = parseFloat(raw);
+    if (isNaN(val)) return c.wt.total;
+    const r = getScore(c.s.grade, c.s.gender, project, val);
+    const item = c.wt.items.find(it => it.project === project);
+    if (!r || !item) return c.wt.total;
+    return c.wt.total - item.score * item.weight / 100 + r.score * item.weight / 100;
+}
+function bfPreview() {
+    const info = window._bfInfo || {};
+    let goodNew = 0;
+    document.querySelectorAll('[data-bf-student]').forEach(row => {
+        const sid = row.getAttribute('data-bf-student');
+        const nt = bfPreviewTotal(sid);
+        if (nt >= 80) goodNew++;
+        const el = document.getElementById('bf-newtotal-' + sid);
+        if (el) {
+            el.textContent = '预计 ' + nt.toFixed(1);
+            el.style.color = nt >= 80 ? '#16a34a' : '#dc2626';
+        }
+    });
+    const newGood = (info.baseGood || 0) + goodNew;
+    const rate = info.judgedTotal ? newGood / info.judgedTotal * 100 : 0;
+    const need = Math.max(0, Math.ceil((info.target || 0) / 100 * (info.judgedTotal || 0) - 1e-9) - newGood);
+    const el = document.getElementById('bf-preview');
+    if (el) el.innerHTML = `预计优良率 <b style="color:${rate >= (info.target || 0) ? '#16a34a' : '#dc2626'};">${rate.toFixed(1)}%</b> · 目标 ${info.target}%${need === 0 ? ' · 已达标' : ` · 还差 ${need} 人`}`;
 }
 function openBulkFixModal() {
     if (document.getElementById('bulk-fix-overlay')) return;
     const stu = window._analysisClass === '全部' ? state.students : state.students.filter(s => _classOf(s) === window._analysisClass);
-    const rows = stu.map(s => ({ s, wt: _weightedTotal(s) }))
-        .filter(x => x.wt.complete && x.wt.total < 80)
-        .sort((a, b) => b.wt.total - a.wt.total)
-        .slice(0, 80);
+    const all = stu.map(s => ({ s, wt: _weightedTotal(s) })).filter(x => x.wt.complete);
+    const rows = all.filter(x => x.wt.total < 80).sort((a, b) => b.wt.total - a.wt.total).slice(0, 80);
     if (!rows.length) { toast('当前没有需要补录的学生', 'error'); return; }
+    window._bfCache = {};
+    rows.forEach(x => { window._bfCache[x.s.id] = x; });
+    window._bfInfo = {
+        baseGood: all.filter(x => x.wt.total >= 80).length,
+        judgedTotal: all.length,
+        target: _targetGoodRate()
+    };
     const html = rows.map(({ s, wt }) => {
         const projects = _scoreProjects(s).filter(p => p !== '身高' && p !== '体重' && p !== 'BMI');
         const editable = wt.items.filter(it => it.project !== 'BMI');
@@ -606,13 +646,13 @@ function openBulkFixModal() {
         return `<div data-bf-student="${s.id}" style="padding:10px 0;border-bottom:1px solid #e5e7eb;">
             <div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;flex-wrap:wrap;">
                 <span><b>${s.name}</b> <span style="color:#64748b;">${_classOf(s)}</span></span>
-                <span style="color:#64748b;">总分 ${wt.total.toFixed(1)} · 差 ${(80 - wt.total).toFixed(1)} 分</span>
+                <span style="color:#64748b;">当前 <b style="color:#1e293b;">${wt.total.toFixed(1)}</b> · 差 <b style="color:#dc2626;">${(80 - wt.total).toFixed(1)}</b> · <span id="bf-newtotal-${s.id}" style="color:#dc2626;font-weight:700;">预计 ${wt.total.toFixed(1)}</span></span>
             </div>
             <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;">
                 <select class="input" style="width:150px;padding:6px 8px;font-size:13px;" onchange="bfUpdateCurrent('${s.id}')">
                     ${projects.map(p => `<option value="${p}" ${p === def ? 'selected' : ''}>${_scoreLabel(p, s)}</option>`).join('')}
                 </select>
-                <input class="input" data-bf-input inputmode="decimal" placeholder="填真实补测值" style="flex:1;min-width:120px;padding:6px 10px;font-size:14px;">
+                <input class="input" data-bf-input inputmode="decimal" placeholder="填真实补测值" style="flex:1;min-width:120px;padding:6px 10px;font-size:14px;" oninput="bfPreview()">
                 <span id="bf-cur-${s.id}" style="font-size:12px;color:#64748b;white-space:nowrap;">当前 ${cur ? cur.value : '未录'}${unit}</span>
             </div>
         </div>`;
@@ -620,20 +660,24 @@ function openBulkFixModal() {
     document.body.insertAdjacentHTML('beforeend', `<div id="bulk-fix-overlay" class="modal-overlay">
         <div class="modal" style="max-width:560px;max-height:88vh;display:flex;flex-direction:column;">
             <div class="modal-title">📝 批量补录真实成绩</div>
+            <div id="bf-preview" style="font-size:13px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 10px;margin-bottom:8px;"></div>
             <div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
-                只填学生补测后的真实成绩，留空表示不改。保存后会自动记录原值、新值和时间，可一键撤销。BMI 由身高体重自动计算，不能直接填。
+                只填学生补测后的真实成绩，留空表示不改。右边“预计”会按你填的值实时算出新总分，方便对照。保存后自动记录原值、新值和时间，可一键撤销。BMI 由身高体重自动计算，不能直接填。
             </div>
             <div style="overflow-y:auto;flex:1;min-height:0;">${html}</div>
             <div style="display:flex;gap:10px;margin-top:14px;">
                 <button class="btn" style="flex:1;background:#e2e8f0;color:#334155;" onclick="closeBulkFixModal()">取消</button>
-                <button class="btn btn-primary" style="flex:2;" onclick="saveBulkFix()">保存补录</button>
+                <button class="btn btn-primary" style="flex:2;" onclick="saveBulkFix()">保存补录并覆盖原成绩</button>
             </div>
         </div>
     </div>`);
+    bfPreview();
 }
 function closeBulkFixModal() {
     const el = document.getElementById('bulk-fix-overlay');
     if (el) el.remove();
+    window._bfCache = null;
+    window._bfInfo = null;
 }
 function saveBulkFix() {
     const rows = document.querySelectorAll('[data-bf-student]');
