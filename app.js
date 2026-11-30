@@ -501,6 +501,62 @@ function calcBMI(grade, gender, bmiObj) {
     return { level: '正常', score: 100, value: Math.round(bmi * 10) / 10, bmi: true };
 }
 
+// ====== 官方总分权重（国家学生体质健康标准 2014 年修订） ======
+const _OFFICIAL_WEIGHTS = {
+    p12: { 'BMI': 15, '肺活量': 15, '50米跑': 20, '坐位体前屈': 30, '一分钟跳绳': 20 },
+    p34: { 'BMI': 15, '肺活量': 15, '50米跑': 20, '坐位体前屈': 20, '一分钟跳绳': 20, '一分钟仰卧起坐': 10 },
+    p56: { 'BMI': 15, '肺活量': 15, '50米跑': 20, '坐位体前屈': 10, '一分钟跳绳': 10, '一分钟仰卧起坐': 20, '50米×8往返跑': 10 },
+    j:   { 'BMI': 15, '肺活量': 15, '50米跑': 20, '坐位体前屈': 10, '立定跳远': 10, '耐力跑': 20, '仰卧起坐引体': 10 }
+};
+function _weightOf(stage, project) {
+    if (stage === 'j' && project === '一分钟仰卧起坐') return 10;
+    return (_OFFICIAL_WEIGHTS[stage] || {})[project] || 0;
+}
+function _displayProject(p) {
+    if (p === 'BMI') return '身高体重';
+    if (p === '仰卧起坐引体') return '引体向上/仰卧起坐';
+    return p;
+}
+function _targetGoodRate() {
+    let v = parseFloat(window._targetGood);
+    if (isNaN(v)) { try { v = parseFloat(localStorage.getItem('tcb_target_good')); } catch (e) {} }
+    if (isNaN(v) || v <= 0 || v > 100) v = 70;
+    return v;
+}
+function setTargetGoodRate(v) {
+    window._targetGood = String(v);
+    try { localStorage.setItem('tcb_target_good', String(v)); } catch (e) {}
+    renderAnalysis();
+}
+// 按官方权重算一个学生的总分；只有所有项目都录完才标记 complete
+function _weightedTotal(student) {
+    const st = _stageOf(student.grade);
+    const projects = _scoreProjects(student).filter(p => p !== '身高' && p !== '体重');
+    const items = [], missing = [];
+    let sum = 0, wsum = 0;
+    for (const p of projects) {
+        const w = _weightOf(st, p);
+        let r = null;
+        if (p === 'BMI') {
+            const hSc = state.scores.find(x => x.student_id === student.id && x.project === '身高');
+            const wSc = state.scores.find(x => x.student_id === student.id && x.project === '体重');
+            if (hSc && wSc) r = calcBMI(student.grade, student.gender, { height: hSc.value, weight: wSc.value });
+        } else {
+            const sc = state.scores.find(x => x.student_id === student.id && x.project === p);
+            if (sc) r = getScore(student.grade, student.gender, p, sc.value);
+        }
+        if (r && typeof r.score === 'number' && !isNaN(r.score)) {
+            sum += r.score * w / 100;
+            wsum += w;
+            items.push({ project: p, score: r.score, weight: w, level: r.level });
+        } else {
+            missing.push(p);
+        }
+    }
+    const complete = missing.length === 0 && wsum >= 99.9;
+    return { total: wsum > 0 ? sum / wsum * 100 : 0, complete, missing, items, stage: st };
+}
+
 // ============================================
 // 登录 / 注册（OTP 邮箱验证码 + 设置密码）
 // ============================================
@@ -2253,6 +2309,20 @@ function renderAnalysis() {
     const passRate = total > 0 ? ((levels['优秀']+levels['良好']+levels['及格'])/total*100) : 0;
     const excRate = total > 0 ? (levels['优秀']/total*100) : 0;
 
+    // ===== 优良率看板（按官方总分计算，只统计项目录完的学生）=====
+    const targetGood = _targetGoodRate();
+    const wtList = stu.map(s => ({ s, wt: _weightedTotal(s) }));
+    const judged = wtList.filter(x => x.wt.complete);
+    const goodCount = judged.filter(x => x.wt.total >= 80).length;
+    const goodRate = judged.length ? (goodCount / judged.length * 100) : 0;
+    const missingCount = wtList.length - judged.length;
+    const needGood = Math.ceil(targetGood / 100 * judged.length - 1e-9);
+    const goodGap = Math.max(0, needGood - goodCount);
+    const belowGood = judged.filter(x => x.wt.total < 80).sort((a, b) => b.wt.total - a.wt.total);
+    const candidates = belowGood.slice(0, 20);
+    const maxRate = judged.length ? ((goodCount + belowGood.length) / judged.length * 100) : 0;
+    const goodRateColor = goodRate >= targetGood ? '#16a34a' : '#dc2626';
+
     // 各项目达标率排序（薄弱在前）
     const projSorted = Object.entries(projectStats).map(([p, st]) => ({ p, rate: st.total ? st.pass/st.total*100 : 0, ...st })).sort((a,b) => a.rate - b.rate);
 
@@ -2295,6 +2365,44 @@ function renderAnalysis() {
             <div class="stat-card"><div class="stat-value">${passRate.toFixed(1)}%</div><div class="stat-label">达标率</div></div>
             <div class="stat-card"><div class="stat-value">${excRate.toFixed(1)}%</div><div class="stat-label">优秀率</div></div>
         </div></div>
+
+        <div class="card" style="border-color:#bfdbfe;">
+            <div class="flex-between" style="flex-wrap:wrap;gap:8px;">
+                <div class="h2" style="margin:0;">🎯 优良率看板</div>
+                <div style="font-size:12px;color:#64748b;">按国家学生体质健康标准总分（不含加分）</div>
+            </div>
+            <div style="display:flex;align-items:flex-end;gap:10px;margin-top:12px;flex-wrap:wrap;">
+                <div style="font-size:38px;font-weight:800;color:${goodRateColor};line-height:1;">${judged.length ? goodRate.toFixed(1) : '--'}%</div>
+                <div style="font-size:13px;color:#64748b;padding-bottom:4px;">当前优良率（优秀+良好）</div>
+            </div>
+            <div style="font-size:13px;color:#475569;margin-top:8px;">
+                已算总分 <b>${judged.length}</b> 人 · 其中优良 <b>${goodCount}</b> 人 · 缺项未计入 <b>${missingCount}</b> 人
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;">
+                <span style="font-size:13px;color:#1e40af;font-weight:600;">目标优良率</span>
+                <input id="good-rate-target" class="input" type="number" min="1" max="100" step="1" value="${targetGood}" style="width:90px;padding:6px 10px;font-size:15px;text-align:center;">
+                <span style="font-size:13px;color:#64748b;">%</span>
+                <button class="btn btn-primary" style="padding:8px 14px;font-size:13px;" onclick="setTargetGoodRate(document.getElementById('good-rate-target').value)">计算差距</button>
+            </div>
+            <div style="margin-top:12px;padding:10px 12px;border-radius:8px;background:${goodGap > 0 ? '#fef2f2' : '#f0fdf4'};color:${goodGap > 0 ? '#b91c1c' : '#15803d'};font-size:14px;font-weight:600;">
+                ${judged.length === 0 ? '还没有学生把所有项目录完，暂时算不出优良率。' : (goodGap > 0 ? `距离 ${targetGood}% 还差 ${goodGap} 人达到良好（总分 80 分以上）` : `已达标：当前 ${goodRate.toFixed(1)}% ≥ 目标 ${targetGood}%`)}
+            </div>
+            ${(goodGap > 0 && judged.length > 0) ? `<div style="font-size:12px;color:#64748b;margin-top:6px;">低于良好的学生共 ${belowGood.length} 人${goodGap > belowGood.length ? `，就算全部提到 80 分，最高也只能到 ${maxRate.toFixed(1)}%` : ''}</div>` : ''}
+            ${candidates.length > 0 ? `
+            <div style="margin-top:14px;font-size:13px;font-weight:700;color:#1e293b;">📋 临界学生名单（离良好线最近，优先补测/训练）</div>
+            ${candidates.map(x => {
+                const weakest = [...x.wt.items].sort((a, b) => a.score - b.score)[0];
+                return `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;margin-top:6px;background:#f8fafc;border-radius:8px;font-size:13px;">
+                    <span><b>${x.s.name}</b> <span style="color:#64748b;">${_classOf(x.s)}</span></span>
+                    <span style="color:#64748b;">总分 <b style="color:#1e293b;">${x.wt.total.toFixed(1)}</b> · 离 80 差 <b style="color:#dc2626;">${(80 - x.wt.total).toFixed(1)}</b> 分${weakest ? ` · 最拉分：${_displayProject(weakest.project)} ${weakest.score} 分` : ''}</span>
+                </div>`;
+            }).join('')}
+            ${belowGood.length > candidates.length ? `<div style="font-size:12px;color:#64748b;margin-top:6px;">只显示前 ${candidates.length} 人，共 ${belowGood.length} 人低于良好。</div>` : ''}
+            ` : ''}
+            <div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-top:12px;">
+                说明：这里只做统计和名单，不会自动改成绩。想提高优良率，请安排名单里的学生真实补测或训练后重测。
+            </div>
+        </div>
 
         ${total > 0 ? `
         <div class="card"><div class="h2">🎯 等级分布</div>
