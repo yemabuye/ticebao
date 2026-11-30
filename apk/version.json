@@ -1,1 +1,1 @@
-{"versionCode":26,"versionName":"1.2.0","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.2.0：新增优良率看板。按国家学生体质健康标准总分显示当前优良率，可填目标比例（如 70、76），自动算出还差多少人达到良好，并列出离良好线最近的临界学生名单，方便安排真实补测。"}
+{"versionCode":27,"versionName":"1.2.1","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.2.1：优良率看板新增批量补录真实成绩。可按名单填写补测后的真实数值，自动记录原值、新值和时间，支持一键撤销，修改过的学生显示已修正次数。"}
