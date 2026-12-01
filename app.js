@@ -1518,7 +1518,7 @@ function renderTimer() {
             <div class="card" style="margin-top:16px;margin-bottom:0;background:#f0fdf4;border:1px solid #86efac;">
                 <div style="font-size:13px;color:#15803d;font-weight:600;">✅ 时间队列</div>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">
-                    ${timerQueue.length === 0 ? `<span style="font-size:12px;color:#94a3b8;">点击大按钮记录（电脑空格键也可以）。按够 ${targetLaneCount} 次自动暂停</span>` : timerQueue.map((q,i) => `<span class="badge badge-good" style="font-size:12px;">#${i+1} ${q.display}</span>`).join('')}
+                    ${timerQueue.length === 0 ? `<span style="font-size:12px;color:#94a3b8;">点击大按钮记录（电脑空格键也可以）。按够 ${targetLaneCount} 次自动暂停</span>` : timerQueue.map((q,i) => `<span class="badge badge-good" style="font-size:12px;">#${i+1} ${q.display} <span onclick="timerRemoveQueue(${i})" style="cursor:pointer;color:#dc2626;font-weight:700;margin-left:4px;padding:0 2px;">×</span></span>`).join('')}
                 </div>
             </div>
             ` : `
@@ -1534,7 +1534,7 @@ function renderTimer() {
             <div style="background:#f0fdf4;border:1px solid #86efac;padding:10px;border-radius:8px;margin-bottom:12px;">
                 <div style="font-size:12px;color:#15803d;font-weight:600;">📋 时间队列（${timerQueue.length}个）· 点击学生⏺消耗下一个</div>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
-                    ${timerQueue.map((q,i) => { const used = i < getTimerSavedCount(); return `<span class="badge ${used?'badge-pass':'badge-good'}" style="font-size:12px;">#${i+1} ${q.display}${used?' ✓':''}</span>`; }).join('')}
+                    ${timerQueue.map((q,i) => { const used = i < getTimerSavedCount(); return `<span class="badge ${used?'badge-pass':'badge-good'}" style="font-size:12px;">#${i+1} ${q.display}${used?' ✓':` <span onclick="timerRemoveQueue(${i})" style="cursor:pointer;color:#dc2626;font-weight:700;margin-left:4px;padding:0 2px;">×</span>`}</span>`; }).join('')}
                 </div>
             </div>
             `}
@@ -1725,6 +1725,15 @@ function timerFinishAll() {
     renderTimer();
 }
 
+// 冲线多按了一次，删掉队列里多余的那条。已认领的不能删，避免后面的认领错位
+function timerRemoveQueue(i) {
+    if (i < 0 || i >= timerQueue.length) return;
+    if (i < timerClaimed.size) return toast('已认领的时间不能删除', 'error');
+    timerQueue.splice(i, 1);
+    toast(`已删除第 ${i + 1} 个时间`, 'success');
+    renderTimer();
+}
+
 // ============================================
 // 跳绳
 // ============================================
@@ -1881,7 +1890,7 @@ function renderEndurance() {
             <div class="card" style="margin-top:16px;margin-bottom:0;background:#f0fdf4;border:1px solid #86efac;">
                 <div style="font-size:13px;color:#15803d;font-weight:600;">✅ 时间队列</div>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">
-                    ${enduranceQueue.length === 0 ? '<span style="font-size:12px;color:#94a3b8;">点击大按钮记录（电脑空格键也可以）</span>' : enduranceQueue.map((q,i) => `<span class="badge badge-good" style="font-size:12px;">#${i+1} ${q.display}</span>`).join('')}
+                    ${enduranceQueue.length === 0 ? '<span style="font-size:12px;color:#94a3b8;">点击大按钮记录（电脑空格键也可以）</span>' : enduranceQueue.map((q,i) => `<span class="badge badge-good" style="font-size:12px;">#${i+1} ${q.display} <span onclick="enduranceRemoveQueue(${i})" style="cursor:pointer;color:#dc2626;font-weight:700;margin-left:4px;padding:0 2px;">×</span></span>`).join('')}
                 </div>
                 ${enduranceQueue.length > 0 ? `<button class="btn btn-ghost btn-block btn-sm" style="margin-top:10px;" onclick="endurancePause()">⏸ 暂停 → 进入认领模式</button>` : ''}
             </div>
@@ -1899,7 +1908,7 @@ function renderEndurance() {
             <div style="background:#f0fdf4;border:1px solid #86efac;padding:10px;border-radius:8px;margin-bottom:12px;">
                 <div style="font-size:12px;color:#15803d;font-weight:600;">📋 时间队列（${enduranceQueue.length}个）· 点击学生⏺消耗下一个</div>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
-                    ${enduranceQueue.map((q,i) => { const used = i < enduranceQueue.used; return `<span class="badge ${used?'badge-pass':'badge-good'}" style="font-size:12px;">#${i+1} ${q.display}${used?' ✓':''}</span>`; }).join('')}
+                    ${enduranceQueue.map((q,i) => { const used = i < getSavedCount(); return `<span class="badge ${used?'badge-pass':'badge-good'}" style="font-size:12px;">#${i+1} ${q.display}${used?' ✓':` <span onclick="enduranceRemoveQueue(${i})" style="cursor:pointer;color:#dc2626;font-weight:700;margin-left:4px;padding:0 2px;">×</span>`}</span>`; }).join('')}
                 </div>
             </div>
             `}
@@ -2044,6 +2053,15 @@ function enduranceFinishAll() {
     toast(`✅ 完成！已保存 ${savedCount} 条 ${enduranceType} 成绩`, 'success');
     enduranceRunning = false;
     enduranceQueue = []; endurancePhase = 'running'; endurancePausedAt = 0; enduranceStartTime = null;
+    renderEndurance();
+}
+
+// 冲线多按了一次，删掉队列里多余的那条。已认领的不能删，避免后面的认领错位
+function enduranceRemoveQueue(i) {
+    if (i < 0 || i >= enduranceQueue.length) return;
+    if (i < getSavedCount()) return toast('已认领的时间不能删除', 'error');
+    enduranceQueue.splice(i, 1);
+    toast(`已删除第 ${i + 1} 个时间`, 'success');
     renderEndurance();
 }
 
