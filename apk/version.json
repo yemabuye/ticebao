@@ -1,1 +1,1 @@
-{"versionCode":31,"versionName":"1.2.5","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.2.5：跳绳比赛口令版改成听到发令哨声才正式开始倒数，真正跳满 60 秒；50 米和耐力跑的时间队列每条后面加了 ×，多按一次可以直接删掉。"}
+{"versionCode":32,"versionName":"1.2.6","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.2.6：坐位体前屈支持输入小数点（如 12.5）；引体向上等 1 到 2 位数的成绩停手 0.8 秒自动保存，不会再填了不录入。"}
