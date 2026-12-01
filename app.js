@@ -2094,8 +2094,8 @@ function _renderBMI() {
         return `<div class="score-input-row">
             <div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''} · ${s.grade||''}</span></div>
             ${_absenceCell(s.id,'身高体重','height')}
-            <input id="h-${s.id}" class="score-input-box ${scH&&scH.value?'filled':''}" inputmode="numeric" placeholder="身高cm" value="${scH?.value||''}" style="width:85px;" oninput="_heightInput('${s.id}',this)" onchange="_heightCommit('${s.id}',this.value)">
-            <input id="w-${s.id}" class="score-input-box ${scW&&scW.value?'filled':''}" inputmode="numeric" placeholder="体重kg" value="${scW?.value||''}" style="width:85px;" oninput="_weightInput('${s.id}',this)" onchange="_weightCommit('${s.id}',this.value)">
+            <input id="h-${s.id}" class="score-input-box ${scH&&scH.value!=null?'filled':''}" inputmode="numeric" placeholder="身高cm" value="${scH?.value??''}" style="width:85px;" oninput="_heightInput('${s.id}',this)" onchange="_heightCommit('${s.id}',this.value)">
+            <input id="w-${s.id}" class="score-input-box ${scW&&scW.value!=null?'filled':''}" inputmode="numeric" placeholder="体重kg" value="${scW?.value??''}" style="width:85px;" oninput="_weightInput('${s.id}',this)" onchange="_weightCommit('${s.id}',this.value)">
             <span class="score-level" id="bmi-${s.id}"></span>
         </div>`;
     }).join('')}`).join('');
@@ -2292,7 +2292,7 @@ function _renderSingle(project, unit, navId, opts) {
         return `<div class="score-input-row">
             <div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''} · ${s.grade||''}</span></div>
             ${_absenceCell(s.id, project, navId || '')}
-            <input id="s-${s.id}" class="score-input-box ${sc&&sc.value?'filled':''}" inputmode="numeric" placeholder="${unit}" value="${sc?.value||''}" oninput="_singleInput('${s.id}','${project}','${navId}',{unit:'${unit}',autoJumpAt:${autoJumpAt}},this)" onchange="_singleCommit('${s.id}','${project}','${unit}',this.value)">
+            <input id="s-${s.id}" class="score-input-box ${sc&&sc.value!=null?'filled':''}" inputmode="numeric" placeholder="${unit}" value="${sc?.value??''}" oninput="_singleInput('${s.id}','${project}','${navId}',{unit:'${unit}',autoJumpAt:${autoJumpAt}},this)" onchange="_singleCommit('${s.id}','${project}','${unit}',this.value)">
             <span class="score-level" id="sl-${s.id}-${project}"></span>
         </div>`;
     }).join('')}`).join('');
