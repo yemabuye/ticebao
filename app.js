@@ -2300,6 +2300,54 @@ function _singleCommit(id, project, unit, val) {
 // ============================================
 // 单项目通用录入（肺活量/跳远/坐位体前屈）
 // ============================================
+// 项目页顶部：该年级男女生的及格/良好/优秀成绩参考
+function _scoreRefHtml(project, grade) {
+    const tables = {
+        '肺活量': ['表1-3', '表1-4'], '50米跑': ['表1-5', '表1-6'],
+        '坐位体前屈': ['表1-7', '表1-8'], '一分钟跳绳': ['表1-9', '表1-10'],
+        '立定跳远': ['表1-11', '表1-12'], '一分钟仰卧起坐': ['表1-13', '表1-14'],
+        '仰卧起坐引体': ['表1-13', '表1-14'], '耐力跑': ['表1-15', '表1-16'],
+        '50米×8往返跑': ['表1-15', '表1-16']
+    };
+    const pair = tables[project];
+    if (!pair) return '';
+    const smaller = ['50米跑', '50米×8往返跑', '耐力跑'].includes(project);
+    const g = String(grade || '九年级');
+    const fmt = v => {
+        if (project === '耐力跑') {
+            const m = Math.floor(v / 60), s = Math.round(v % 60);
+            return m + "'" + String(s).padStart(2, '0') + '"';
+        }
+        return String(Math.round(v * 10) / 10);
+    };
+    const line = (genderName, key) => {
+        const t = resolveScoringTable(key);
+        if (!t) return '';
+        const rows = t.map(r => ({ level: r['等级'], th: parseScoreCell(r[g]) })).filter(r => !isNaN(r.th));
+        if (!rows.length) return '';
+        const edgeOf = lv => {
+            const a = rows.filter(r => r.level === lv).map(r => r.th);
+            if (!a.length) return null;
+            return smaller ? Math.max(...a) : Math.min(...a);
+        };
+        const pass = edgeOf('及格'), good = edgeOf('良好'), exc = edgeOf('优秀');
+        const op = smaller ? '≤' : '≥';
+        const parts = [];
+        if (pass != null) parts.push(`及格${op}${fmt(pass)}`);
+        if (good != null) parts.push(`良好${op}${fmt(good)}`);
+        if (exc != null) parts.push(`优秀${op}${fmt(exc)}`);
+        if (!parts.length) return '';
+        return `<div style="margin-top:4px;"><b style="color:#1e293b;">${genderName}生</b>　${parts.join('　·　')}</div>`;
+    };
+    const mLine = line('男', pair[0]);
+    const fLine = line('女', pair[1]);
+    if (!mLine && !fLine) return '';
+    return `<div class="card" style="padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;">
+        <div style="font-size:12px;font-weight:700;color:#1e293b;">📏 ${g}评分参考</div>
+        <div style="font-size:12px;color:#475569;line-height:1.9;margin-top:2px;">${mLine}${fLine}</div>
+        <div style="font-size:11px;color:#94a3b8;margin-top:4px;">数字是达到该等级的最低要求，成绩越好分数越高；50 米和耐力跑是越小越好</div>
+    </div>`;
+}
 function renderSingleEntry(project, navId, unit, opts) {
     opts = opts || {};
     const label = opts.label || project;
@@ -2310,6 +2358,7 @@ function renderSingleEntry(project, navId, unit, opts) {
     <div class="container">
         ${_classFilterBar()}
         ${_genderBar()}
+        ${_scoreRefHtml(project, (_getFilteredStudents()[0] || state.students[0] || {}).grade)}
         <div class="card">
             <div class="h2">${icon} ${label} 成绩录入</div>
             <div class="text-muted" style="font-size:12px;margin-top:4px;">单位：${unit} · 按名单顺序录入，输完自动跳到下一位</div>
@@ -2341,7 +2390,8 @@ function _renderSingle(project, unit, navId, opts) {
 }
 function showLevelBadge(studentId, project, value) {
     const el = document.getElementById(`sl-${studentId}-${project}`);
-    if (!el || !value) { if (el) el.innerHTML = ''; return; }
+    if (!el) return;
+    if (value === null || value === undefined || value === '') { el.innerHTML = ''; return; }
     const student = state.students.find(s => s.id === studentId);
     if (!student) return;
     // 评分逻辑复用 showLevel
