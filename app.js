@@ -472,15 +472,20 @@ function getScore(grade, gender, project, value) {
     const smallerIsBetter = ['50米跑', '50米×8往返跑', '耐力跑'].includes(project);
     const numVal = parseScoreCell(value);
     if (isNaN(numVal)) return null;
+    // 有的表从低到高排、有的从高到低排，所以遍历全表取最高分
+    let best = null;
     for (let row of table) {
         const rowVal = parseScoreCell(row[gradeCol]);
         if (isNaN(rowVal)) continue;
         const match = smallerIsBetter ? numVal <= rowVal : numVal >= rowVal;
-        if (match && row['等级']) {
-            return { level: row['等级'], score: parseFloat(row['得分']), value: numVal };
+        if (!match || !row['等级']) continue;
+        const sc = parseFloat(row['得分']);
+        const score = isNaN(sc) ? 0 : sc;
+        if (best === null || score > best.score) {
+            best = { level: row['等级'], score: score, value: numVal };
         }
     }
-    return null;
+    return best;
 }
 
 function calcBMI(grade, gender, bmiObj) {
@@ -490,15 +495,25 @@ function calcBMI(grade, gender, bmiObj) {
     const table = resolveScoringTable(gender === '女' ? '表1-2' : '表1-1');
     if (!table) return null;
     const gradeCol = grade;
+    const rows = [];
     for (let row of table) {
-        let thresh = parseScoreCell(row[gradeCol]);
-        if (isNaN(thresh)) continue;
-        const op = row['等级'] === '肥胖' ? '>=' : '<=';
-        if ((op === '>=' ? bmi >= thresh : bmi <= thresh) && row['等级']) {
-            return { level: row['等级'], score: parseFloat(row['得分']), value: Math.round(bmi * 10) / 10, bmi: true };
-        }
+        const th = parseScoreCell(row[gradeCol]);
+        if (isNaN(th) || !row['等级']) continue;
+        const sc = parseFloat(row['得分']);
+        rows.push({ level: row['等级'], score: isNaN(sc) ? 0 : sc, th: th });
     }
-    return { level: '正常', score: 100, value: Math.round(bmi * 10) / 10, bmi: true };
+    const obese = rows.find(r => r.level === '肥胖');
+    const over = rows.find(r => r.level === '超重');
+    const normal = rows.find(r => r.level === '正常');
+    const low = rows.find(r => r.level === '低体重');
+    let hit = null;
+    if (obese && bmi >= obese.th) hit = obese;
+    else if (low && bmi < low.th) hit = low;
+    else if (over && normal && bmi > normal.th) hit = over;
+    else hit = normal;
+    const bmiVal = Math.round(bmi * 10) / 10;
+    if (hit) return { level: hit.level, score: hit.score, value: bmiVal, bmi: true };
+    return { level: '正常', score: 100, value: bmiVal, bmi: true };
 }
 
 // ====== 官方总分权重（国家学生体质健康标准 2014 年修订） ======
