@@ -1,0 +1,3 @@
+﻿
+/* 年级/性别不测的项目置灰 */
+.card-disabled { opacity: .45; filter: grayscale(1); }
