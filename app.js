@@ -520,7 +520,7 @@ function _displayProject(p) {
 function _targetGoodRate() {
     let v = parseFloat(window._targetGood);
     if (isNaN(v)) { try { v = parseFloat(localStorage.getItem('tcb_target_good')); } catch (e) {} }
-    if (isNaN(v) || v <= 0 || v > 100) v = 70;
+    if (isNaN(v) || v <= 0 || v > 100 || v === 70) v = _nationGoodTarget();
     return v;
 }
 function setTargetGoodRate(v) {
@@ -883,12 +883,38 @@ function isMobileDevice() {
     return /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(navigator.userAgent);
 }
 
+function _appVersionLabel() {
+    var v = window._appVersion || '';
+    if (!v) { try { v = localStorage.getItem('tcb_app_ver') || ''; } catch (e) {} }
+    return v || '1.2.6';
+}
+function _loadAppVersion() {
+    fetch('apk/version.json?t=' + Date.now(), { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+            if (!d || !d.versionName) return;
+            window._appVersion = d.versionName;
+            try { localStorage.setItem('tcb_app_ver', d.versionName); } catch (e) {}
+            var a = document.getElementById('app-ver-label');
+            if (a) a.textContent = '现场计时录入，数据双向同步 v' + d.versionName;
+            var b = document.getElementById('dl-ver-label');
+            if (b) b.textContent = '⬇️ 下载安卓安装包 v' + d.versionName;
+        }).catch(function () {});
+}
+// 国家学生体质健康标准（2027 年目标）要求的优良率
+function _nationGoodTarget() {
+    var gs = (state.students || []).map(function (s) { return String(s.grade || ''); });
+    var stage = '初中';
+    if (gs.some(function (g) { return /小学/.test(g) || /[一二三四五六]年级$/.test(g); })) stage = '小学';
+    else if (gs.some(function (g) { return /高中/.test(g) || /高[一二三]/.test(g); })) stage = '高中';
+    return stage === '小学' ? 65 : (stage === '高中' ? 50 : 60);
+}
 function renderAppBanner() {
     return `
     <div class="card" style="background:linear-gradient(135deg,#1e3a8a,#2563eb);color:white;display:flex;align-items:center;justify-content:space-between;gap:12px;">
         <div>
             <div style="font-weight:600;font-size:14px;">📲 安卓 App 更顺手</div>
-            <div style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据双向同步 v1.0.21</div>
+            <div id="app-ver-label" style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据双向同步 v${_appVersionLabel()}</div>
         </div>
         <div onclick="navigate('download')" style="background:white;color:#1e3a8a;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;">去下载</div>
     </div>`;
@@ -937,7 +963,7 @@ function renderDownload() {
             <b>6.</b> 装好打开，用网页同一个账号登录，数据自动同步
         </div>
         <a href="apk/ticebao-latest.apk" download style="text-decoration:none;">
-            <div class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v1.0.21</div>
+            <div id="dl-ver-label" class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v${_appVersionLabel()}</div>
         </a>
         <div class="card" style="font-size:12px;line-height:1.8;color:#475569;background:#f8fafc;margin-top:10px;">
             💡 如果下载速度慢，可以多等一会儿，或者换用手机流量再试；App 内的「立即更新」已改成多线程下载，会明显更快。
@@ -2637,11 +2663,15 @@ function renderAnalysis() {
             <div style="font-size:13px;color:#475569;margin-top:8px;">
                 已算总分 <b>${judged.length}</b> 人 · 其中优良 <b>${goodCount}</b> 人 · 缺项未计入 <b>${missingCount}</b> 人
             </div>
+            <div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;font-size:12px;color:#1e40af;line-height:1.8;">
+                <b>国家要求</b>：到 2027 年，初中阶段学生体质健康优良率不低于 <b>60%</b>；小学不低于 65%，高中不低于 50%。依据《国家学生体质健康标准(2014 年修订)》。
+            </div>
             <div style="display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;">
                 <span style="font-size:13px;color:#1e40af;font-weight:600;">目标优良率</span>
                 <input id="good-rate-target" class="input" type="number" min="1" max="100" step="1" value="${targetGood}" style="width:90px;padding:6px 10px;font-size:15px;text-align:center;">
                 <span style="font-size:13px;color:#64748b;">%</span>
                 <button class="btn btn-primary" style="padding:8px 14px;font-size:13px;" onclick="setTargetGoodRate(document.getElementById('good-rate-target').value)">计算差距</button>
+                <button class="btn" style="padding:8px 14px;font-size:13px;background:#e0e7ff;color:#3730a3;" onclick="setTargetGoodRate(${_nationGoodTarget()})">按国家标准 ${_nationGoodTarget()}%</button>
                 <button class="btn" style="padding:8px 14px;font-size:13px;background:#f59e0b;color:white;" onclick="openBulkFixModal()">📝 批量补录真实成绩</button>
             </div>
             <div style="margin-top:12px;padding:10px 12px;border-radius:8px;background:${goodGap > 0 ? '#fef2f2' : '#f0fdf4'};color:${goodGap > 0 ? '#b91c1c' : '#15803d'};font-size:14px;font-weight:600;">
@@ -3498,6 +3528,7 @@ function beep(freq = 880, duration = 200) { try { const ctx = new (window.AudioC
         } catch(e) { console.warn('自动同步跳过:', e.message); }
     }
     
+    _loadAppVersion();
     if (!state.authed) {
         renderAuth();
     } else {
