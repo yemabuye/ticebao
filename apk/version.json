@@ -1,1 +1,1 @@
-{"versionCode":32,"versionName":"1.2.6","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.2.6：坐位体前屈支持输入小数点（如 12.5）；引体向上等 1 到 2 位数的成绩停手 0.8 秒自动保存，不会再填了不录入。"}
+{"versionCode":33,"versionName":"1.2.7","url":"https://myshichuang.xyz/apk/ticebao-latest.apk","notes":"1.2.7：修复立定跳远评分全部算成 0 分的问题，修复 BMI 把正常体重判成超重的问题；坐位体前屈支持小数点；1 位数成绩停手即保存。"}
