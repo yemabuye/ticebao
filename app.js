@@ -529,7 +529,7 @@ function _weightOf(stage, project) {
 }
 function _displayProject(p) {
     if (p === 'BMI') return '身高体重';
-    if (p === '仰卧起坐引体') return '引体向上/仰卧起坐';
+    if (p === '仰卧起坐引体') return '引体向上 / 仰卧起坐';
     return p;
 }
 function _targetGoodRate() {
@@ -2782,7 +2782,7 @@ function renderAnalysis() {
 
         <div class="card"><div class="h2">📈 各项目达标率（弱项排前）</div>
             ${projSorted.map(x => { const color = x.rate >= 80 ? '#16a34a' : x.rate >= 60 ? '#f59e0b' : '#ef4444';
-                return `<div style="margin:10px 0;"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${x.p}</span><span style="color:#64748b;">${x.rate.toFixed(0)}% 达标 (${x.total}人测)</span></div>
+                return `<div style="margin:10px 0;"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${_displayProject(x.p)}</span><span style="color:#64748b;">${x.rate.toFixed(0)}% 达标 (${x.total}人测)</span></div>
                 <div style="background:#f1f5f9;height:14px;border-radius:7px;overflow:hidden;"><div style="width:${x.rate}%;height:100%;background:${color};border-radius:7px;transition:width .4s;"></div></div></div>`; }).join('')}
         </div>
 
@@ -2799,7 +2799,7 @@ function renderAnalysis() {
                 if (!adv) return '';
                 const plan = adv.fail || adv;
                 return `<div style="margin:14px 0;padding:12px;background:white;border-radius:10px;border:1px solid #fde68a;">
-                    <div style="font-weight:700;margin-bottom:4px;">${i+1}. ${x.p}（达标率 ${x.rate.toFixed(0)}%，练：${adv.name}）</div>
+                    <div style="font-weight:700;margin-bottom:4px;">${i+1}. ${_displayProject(x.p)}（达标率 ${x.rate.toFixed(0)}%，练：${adv.name}）</div>
                     ${plan.methods.map(m => `<div style="font-size:13px;color:#475569;margin:4px 0 0 12px;">• ${m}</div>`).join('')}
                     <div style="font-size:12px;color:#16a34a;margin-top:6px;margin-left:12px;">⏰ ${plan.freq}</div>
                     ${adv.safety ? `<div style="font-size:12px;color:#dc2626;margin-top:4px;margin-left:12px;">⚠️ ${adv.safety}</div>` : ''}
