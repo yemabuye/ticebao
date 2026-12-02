@@ -2589,7 +2589,8 @@ function renderScoreManageList() {
                     ${projects.map(p => {
                         const sc = state.scores.find(x => x.student_id === s.id && x.project === p);
                         const unit = SCORE_UNITS[p] || '';
-                        const val = sc && sc.value !== null && sc.value !== undefined ? sc.value : '';
+                        const isTime = p === '耐力跑' || p === '50米×8往返跑';
+                        const val = sc && sc.value !== null && sc.value !== undefined ? (isTime ? fmtEndurance(sc.value) : sc.value) : '';
                         return `<div class="score-input-row" style="padding:6px 0;">
                             <div class="score-name" style="font-size:13px;">${_scoreLabel(p, s)} <span style="font-size:11px;color:var(--text-muted);">${unit}</span></div>
                             <input class="score-input-box ${val !== '' ? 'filled' : ''}" inputmode="decimal" placeholder="未录" value="${val}"
@@ -2607,8 +2608,12 @@ function renderScoreManageList() {
     }));
 }
 function scoreManageSave(studentId, project, value, unit) {
-    const v = String(value).trim();
+    let v = String(value).trim();
     if (!v) return;
+    if (project === '耐力跑' || project === '50米×8往返跑') {
+        const m = v.match(/^(\d+)['’](\d+(?:\.\d+)?)"?$/);
+        if (m) v = String(Number(m[1]) * 60 + Number(m[2]));
+    }
     saveScore(studentId, project, v, unit);
     toast('已保存，正在同步', 'success');
     renderScoreManageList();
@@ -2915,7 +2920,7 @@ function renderExport() {
         <div class="card"><div class="h2" style="font-size:14px;">📋 导出预览（前 5 行）</div><div style="overflow-x:auto;font-size:11px;max-height:300px;"><table style="width:100%;border-collapse:collapse;"><tr style="background:#f1f5f9;position:sticky;top:0;">${EXPORT_COLUMNS.map(c => `<th style="padding:4px;border:1px solid #e2e8f0;text-align:left;white-space:nowrap;">${c}</th>`).join('')}</tr>${sorted.slice(0,5).map(s => { const gm = GRADE_MAP[s.grade] || { code: 0 }; const cn = (s.class_name||'').match(/\d+/)?.[0] || '1'; const rowVals = { '年级编号':gm.code,'班级编号':`${gm.code}${String(cn).padStart(2,'0')}`,'班级名称':`${s.grade||''}${s.class_name||''}`,'学籍号':s.student_id||'','民族代码':s.ethnicity||'','姓名':s.name||'','性别':s.gender||'','出生日期':'','家庭住址':'','身高':_exportVal(s,'身高'),'体重':_exportVal(s,'体重'),'肺活量':_exportVal(s,'肺活量'),'50米跑':_exportVal(s,'50米跑'),'坐位体前屈':_exportVal(s,'坐位体前屈'),'一分钟跳绳':_exportVal(s,'一分钟跳绳'),'一分钟仰卧起坐':_exportVal(s,'一分钟仰卧起坐'),'50米×8往返跑':_exportVal(s,'50米×8往返跑'),'立定跳远':_exportVal(s,'立定跳远'),'800米跑':_exportVal(s,'800米跑'),'1000米跑':_exportVal(s,'1000米跑'),'引体向上':_exportVal(s,'引体向上')}; return `<tr>${EXPORT_COLUMNS.map(c => { const v = rowVals[c] || ''; const color = v === '请假' ? '#dc2626' : ''; return `<td style="padding:2px 4px;border:1px solid #e2e8f0;${color ? 'color:'+color+';font-weight:600;' : ''}">${v}</td>`; }).join('')}</tr>`; }).join('')}</table></div></div>
     </div>`;
 }
-function formatEndurance(value) { const seconds = parseFloat(value); if (isNaN(seconds)) return ''; const mm = Math.floor(seconds/60), ss = Math.floor(seconds%60); return `${mm}'${String(ss).padStart(2,'0')}"`; }
+function formatEndurance(value) { const seconds = parseFloat(value); if (isNaN(seconds)) return ''; const mm = Math.floor(seconds/60), ss = seconds%60; return `${mm}'${ss.toFixed(1).padStart(4,'0')}"`; }
 
 // 统一取值：有成绩返回成绩，无成绩但请假返回"请假"，都没有返回空
 // nationalFormat=true 时，50米×8往返跑也格式化成 分'秒"，班级编号按国网格式
