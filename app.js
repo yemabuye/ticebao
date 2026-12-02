@@ -2000,7 +2000,8 @@ function renderClaimStudentList() {
     const usedCount = Object.keys(savedMap).length;
     
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
+    const wantGender = enduranceType === '800米跑' ? '女' : '男';
+    _getFilteredStudents().filter(s => (s.gender || '') === wantGender).forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
     
     return Object.entries(byClass).map(([cls, list]) => `
         <div class="group-header" style="font-size:13px;">${cls} (${list.length}人)</div>
