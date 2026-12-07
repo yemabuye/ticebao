@@ -46,18 +46,6 @@ function loadFromStorage() {
     state.students = LS.get('tb_students', []);
     state.scores = LS.get('tb_scores', []);
     state.absences = LS.get('tb_absences', []);
-
-    // 修正历史数据：班级显示成「七年级2」的统一补成「七年级2班」
-    let classFixed = false;
-    state.students = state.students.map(s => {
-        const n = _normClass(s.grade, s.class_name);
-        if (n.grade !== s.grade || n.class_name !== s.class_name) {
-            classFixed = true;
-            return Object.assign({}, s, { grade: n.grade, class_name: n.class_name });
-        }
-        return s;
-    });
-    if (classFixed) LS.set('tb_students', state.students);
     
     const auth = LS.get('tb_auth', null);
     if (auth) {
@@ -89,42 +77,6 @@ function saveScores() {
     if (window.SB && SB.ready()) SB.syncScores(state.scores).catch(() => {});
 }
 
-// ====== 删除墓碑：本机删掉的记录记下来，同步时删云端，且永远不再合并回来 ======
-function _delStore(kind) { return 'tb_del_' + kind; }
-function _loadDel(kind) { try { return new Set(JSON.parse(localStorage.getItem(_delStore(kind)) || '[]')); } catch (e) { return new Set(); } }
-function _saveDel(kind, set) { localStorage.setItem(_delStore(kind), JSON.stringify([...set].slice(-3000))); }
-function _markDel(kind, ids) {
-    const set = _loadDel(kind);
-    (Array.isArray(ids) ? ids : [ids]).forEach(id => { if (id) set.add(id); });
-    _saveDel(kind, set);
-}
-// 业务键墓碑：同一学生同一项目只保留一条，删掉后手机再推别的 id 也一起清掉
-function _markScoreKey(studentId, project) {
-    const set = _loadDel('score_keys'); set.add(studentId + '|' + project); _saveDel('score_keys', set);
-}
-function _unmarkScoreKey(studentId, project) {
-    const set = _loadDel('score_keys'); set.delete(studentId + '|' + project); _saveDel('score_keys', set);
-}
-function _markStudentKey(name, cls) {
-    const set = _loadDel('student_keys'); set.add(String(name || '') + '|' + String(cls || '')); _saveDel('student_keys', set);
-}
-function _unmarkStudentKey(name, cls) {
-    const set = _loadDel('student_keys'); set.delete(String(name || '') + '|' + String(cls || '')); _saveDel('student_keys', set);
-}
-// 过滤掉已删除的记录（含业务键），防止任何拉取路径把它们带回来
-function _filterDeleted(kind, list) {
-    if (!Array.isArray(list)) return list;
-    const ids = _loadDel(kind);
-    if (kind === 'scores') {
-        const keys = _loadDel('score_keys');
-        return list.filter(x => !ids.has(x.id) && !keys.has(x.student_id + '|' + x.project));
-    }
-    if (kind === 'students') {
-        const keys = _loadDel('student_keys');
-        return list.filter(x => !ids.has(x.id) && !keys.has((x.name || '') + '|' + _classOf(x)));
-    }
-    return list.filter(x => !ids.has(x.id));
-}
 // ====== 请假记录（独立存储，不混入成绩，避免污染统计） ======
 function saveAbsences() {
     LS.set('tb_absences', state.absences);
@@ -136,7 +88,6 @@ function toggleAbsence(studentId, project, navId) {
     if (!student) return;
     const existing = getAbsence(studentId, project);
     if (existing) {
-        _markDel('absences', existing.id);
         state.absences = state.absences.filter(a => a !== existing);
         saveAbsences();
         toast(`${student.name} 已取消「${project}」请假`, 'success');
@@ -199,66 +150,15 @@ const EXPORT_COLUMNS = [
 
 // ====== 班级筛选（全局，所有录入页面共用） ======
 window._classFilter = '全部';
-// 班级名统一：班级列是纯数字时补「班」；年级列里带班号（如 七年级2班）时自动拆开
-function _normClass(grade, cls) {
-    let g = String(grade || '').trim();
-    let c = String(cls || '').trim();
-    const m = g.match(/^(.+?年级)\s*(\d+)\s*班?$/);
-    if (m) { g = m[1]; if (!c) c = m[2]; }
-    if (c && /^\d+$/.test(c)) c = c + '班';
-    return { grade: g, class_name: c };
-}
-function _classOf(s) {
-    const n = _normClass(s.grade, s.class_name);
-    return `${n.grade}${n.class_name || '未分班'}`;
-}
-// ====== 年级 / 性别项目规则（国家学生体质健康标准） ======
-function _stageOf(grade) {
-    const g = String(grade || '');
-    if (/^[一二]年级/.test(g)) return 'p12';
-    if (/^[三四]年级/.test(g)) return 'p34';
-    if (/^[五六]年级/.test(g)) return 'p56';
-    return 'j';
-}
-function _projectAllowedFor(project, grade, gender) {
-    if (!grade) return true;
-    const st = _stageOf(grade);
-    if (project === '一分钟跳绳') return st !== 'j';
-    if (project === '50米×8往返跑') return st === 'p56';
-    if (project === '立定跳远' || project === '耐力跑') return st === 'j';
-    if (project === '仰卧起坐引体') return st === 'j' && gender !== '女';
-    if (project === '一分钟仰卧起坐') return (st === 'j' && gender !== '男') || st === 'p34' || st === 'p56';
-    return true;
-}
-function _homeScope() {
-    const cf = window._classFilter || '全部';
-    const base = state.students.filter(s => cf === '全部' || _classOf(s) === cf);
-    const grades = Array.from(new Set(base.map(s => s.grade || '')));
-    return { grades: grades.length ? grades : [''], gender: window._genderFilter || '全部' };
-}
-function _homeAllowed(project) {
-    if (!project) return true;
-    if (state.students.length === 0) return true;
-    const { grades, gender } = _homeScope();
-    return grades.some(g => {
-        if (gender === '男' || gender === '女') return _projectAllowedFor(project, g, gender);
-        return _projectAllowedFor(project, g, '男') || _projectAllowedFor(project, g, '女');
-    });
-}
-function _homeCard(nav, project, icon, name, desc) {
-    const ok = _homeAllowed(project);
-    const click = ok ? "navigate('" + nav + "')" : "toast('本年级没有这个测试项目','error')";
-    return '<div class="card ' + (ok ? '' : 'card-disabled') + '" onclick="' + click + '" style="cursor:pointer;"><div style="font-size:24px;">' + icon + '</div><div style="font-weight:600;margin-top:6px;">' + name + '</div><div class="text-muted" style="font-size:12px;">' + desc + '</div></div>';
-}
 function _getAllClasses() {
     const set = new Set();
-    state.students.forEach(s => set.add(_classOf(s)));
+    state.students.forEach(s => set.add(`${s.grade||''}${s.class_name||'未分班'}`));
     return Array.from(set).sort();
 }
 function _getFilteredStudents() {
     let list = state.students;
     const cf = window._classFilter || '全部';
-    if (cf !== '全部') list = list.filter(s => _classOf(s) === cf);
+    if (cf !== '全部') list = list.filter(s => `${s.grade||''}${s.class_name||'未分班'}` === cf);
     const gf = window._genderFilter || '全部';
     if (gf !== '全部') list = list.filter(s => (s.gender || '') === gf);
     return list;
@@ -271,16 +171,12 @@ function _classFilterBar() {
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <span style="font-size:13px;color:#1e40af;font-weight:600;">🏫 班级筛选：</span>
             <select class="input" style="padding:4px 10px;font-size:13px;width:auto;" 
-                onchange="window._classFilter=this.value;window._reloadFiltered&&window._reloadFiltered();">
+                onchange="window._classFilter=this.value;document.querySelectorAll('.filter-reload').forEach(fn=>fn());renderHome();">
                 ${opts.map(c => `<option value="${c}" ${c===window._classFilter?'selected':''}>${c}</option>`).join('')}
             </select>
             <span style="font-size:12px;color:#64748b;">当前 ${_getFilteredStudents().length} / ${state.students.length} 人</span>
         </div>
     </div>`;
-}
-function _reloadFiltered() {
-    if (window._entryReload) { try { window._entryReload(); } catch (e) { /* 忽略 */ } }
-    else renderHome();
 }
 
 // ====== 语音播报（Web Speech API，纯前端） ======
@@ -328,11 +224,9 @@ function navigate(view) {
         case 'height': renderHeightEntry(); break;
         case 'vital': renderSingleEntry('肺活量','vital','ml'); break;
         case 'longjump': renderSingleEntry('立定跳远','longjump','cm'); break;
-        case 'pullup': renderSingleEntry('仰卧起坐引体','pullup','次',{ label: '引体向上（男生）', onlyGender: '男' }); break;
         case 'sitflex': renderSingleEntry('坐位体前屈','sitflex','cm'); break;
         case 'rollcall': renderRollCall(); break;
         case 'students': renderStudents(); break;
-        case 'scores': renderScoresManage(); break;
         case 'export': renderExport(); break;
         case 'analysis': renderAnalysis(); break;
         case 'admin': renderAdmin(); break;
@@ -472,20 +366,15 @@ function getScore(grade, gender, project, value) {
     const smallerIsBetter = ['50米跑', '50米×8往返跑', '耐力跑'].includes(project);
     const numVal = parseScoreCell(value);
     if (isNaN(numVal)) return null;
-    // 有的表从低到高排、有的从高到低排，所以遍历全表取最高分
-    let best = null;
     for (let row of table) {
         const rowVal = parseScoreCell(row[gradeCol]);
         if (isNaN(rowVal)) continue;
         const match = smallerIsBetter ? numVal <= rowVal : numVal >= rowVal;
-        if (!match || !row['等级']) continue;
-        const sc = parseFloat(row['得分']);
-        const score = isNaN(sc) ? 0 : sc;
-        if (best === null || score > best.score) {
-            best = { level: row['等级'], score: score, value: numVal };
+        if (match && row['等级']) {
+            return { level: row['等级'], score: parseFloat(row['得分']), value: numVal };
         }
     }
-    return best;
+    return null;
 }
 
 function calcBMI(grade, gender, bmiObj) {
@@ -495,321 +384,16 @@ function calcBMI(grade, gender, bmiObj) {
     const table = resolveScoringTable(gender === '女' ? '表1-2' : '表1-1');
     if (!table) return null;
     const gradeCol = grade;
-    const rows = [];
     for (let row of table) {
-        const th = parseScoreCell(row[gradeCol]);
-        if (isNaN(th) || !row['等级']) continue;
-        const sc = parseFloat(row['得分']);
-        rows.push({ level: row['等级'], score: isNaN(sc) ? 0 : sc, th: th });
-    }
-    const obese = rows.find(r => r.level === '肥胖');
-    const over = rows.find(r => r.level === '超重');
-    const normal = rows.find(r => r.level === '正常');
-    const low = rows.find(r => r.level === '低体重');
-    let hit = null;
-    if (obese && bmi >= obese.th) hit = obese;
-    else if (low && bmi < low.th) hit = low;
-    else if (over && normal && bmi > normal.th) hit = over;
-    else hit = normal;
-    const bmiVal = Math.round(bmi * 10) / 10;
-    if (hit) return { level: hit.level, score: hit.score, value: bmiVal, bmi: true };
-    return { level: '正常', score: 100, value: bmiVal, bmi: true };
-}
-
-// ====== 官方总分权重（国家学生体质健康标准 2014 年修订） ======
-const _OFFICIAL_WEIGHTS = {
-    p12: { 'BMI': 15, '肺活量': 15, '50米跑': 20, '坐位体前屈': 30, '一分钟跳绳': 20 },
-    p34: { 'BMI': 15, '肺活量': 15, '50米跑': 20, '坐位体前屈': 20, '一分钟跳绳': 20, '一分钟仰卧起坐': 10 },
-    p56: { 'BMI': 15, '肺活量': 15, '50米跑': 20, '坐位体前屈': 10, '一分钟跳绳': 10, '一分钟仰卧起坐': 20, '50米×8往返跑': 10 },
-    j:   { 'BMI': 15, '肺活量': 15, '50米跑': 20, '坐位体前屈': 10, '立定跳远': 10, '耐力跑': 20, '仰卧起坐引体': 10 }
-};
-function _weightOf(stage, project) {
-    if (stage === 'j' && project === '一分钟仰卧起坐') return 10;
-    return (_OFFICIAL_WEIGHTS[stage] || {})[project] || 0;
-}
-function _displayProject(p) {
-    if (p === 'BMI') return '身高体重';
-    if (p === '仰卧起坐引体') return '引体向上 / 仰卧起坐';
-    return p;
-}
-function _targetGoodRate() {
-    let v = parseFloat(window._targetGood);
-    if (isNaN(v)) { try { v = parseFloat(localStorage.getItem('tcb_target_good')); } catch (e) {} }
-    if (isNaN(v) || v <= 0 || v > 100 || v === 70) v = _nationGoodTarget();
-    return v;
-}
-function setTargetGoodRate(v) {
-    window._targetGood = String(v);
-    try { localStorage.setItem('tcb_target_good', String(v)); } catch (e) {}
-    renderAnalysis();
-}
-// 按官方权重算一个学生的总分；只有所有项目都录完才标记 complete
-function _weightedTotal(student) {
-    const st = _stageOf(student.grade);
-    const projects = _scoreProjects(student).filter(p => p !== '身高' && p !== '体重');
-    const items = [], missing = [];
-    let sum = 0, wsum = 0;
-    for (const p of projects) {
-        const w = _weightOf(st, p);
-        let r = null;
-        if (p === 'BMI') {
-            const hSc = state.scores.find(x => x.student_id === student.id && x.project === '身高');
-            const wSc = state.scores.find(x => x.student_id === student.id && x.project === '体重');
-            if (hSc && wSc) r = calcBMI(student.grade, student.gender, { height: hSc.value, weight: wSc.value });
-        } else {
-            const sc = state.scores.find(x => x.student_id === student.id && x.project === p);
-            if (sc) r = getScore(student.grade, student.gender, p, sc.value);
-        }
-        if (r && typeof r.score === 'number' && !isNaN(r.score)) {
-            sum += r.score * w / 100;
-            wsum += w;
-            items.push({ project: p, score: r.score, weight: w, level: r.level });
-        } else {
-            missing.push(p);
+        let thresh = parseScoreCell(row[gradeCol]);
+        if (isNaN(thresh)) continue;
+        const op = row['等级'] === '肥胖' ? '>=' : '<=';
+        if ((op === '>=' ? bmi >= thresh : bmi <= thresh) && row['等级']) {
+            return { level: row['等级'], score: parseFloat(row['得分']), value: Math.round(bmi * 10) / 10, bmi: true };
         }
     }
-    const complete = missing.length === 0 && wsum >= 99.9;
-    return { total: wsum > 0 ? sum / wsum * 100 : 0, complete, missing, items, stage: st };
+    return { level: '正常', score: 100, value: Math.round(bmi * 10) / 10, bmi: true };
 }
-
-// 反查：单项至少要达到多少测量值，才能拿到 targetScore 分
-function _requiredValueForScore(student, project, targetScore) {
-    const map = {
-        '肺活量': { 男: '表1-3', 女: '表1-4' },
-        '50米跑': { 男: '表1-5', 女: '表1-6' },
-        '坐位体前屈': { 男: '表1-7', 女: '表1-8' },
-        '一分钟跳绳': { 男: '表1-9', 女: '表1-10' },
-        '立定跳远': { 男: '表1-11', 女: '表1-12' },
-        '一分钟仰卧起坐': { 男: '表1-13', 女: '表1-14' },
-        '仰卧起坐引体': { 男: '表1-13', 女: '表1-14' },
-        '耐力跑': { 男: '表1-15', 女: '表1-16' },
-        '50米×8往返跑': { 男: '表1-15', 女: '表1-16' }
-    };
-    const key = map[project];
-    if (!key) return null;
-    const table = resolveScoringTable(student.gender === '女' ? key.女 : key.男);
-    if (!table) return null;
-    const smaller = ['50米跑', '50米×8往返跑', '耐力跑'].includes(project);
-    let best = null;
-    for (const row of table) {
-        const threshold = parseScoreCell(row[student.grade]);
-        if (isNaN(threshold)) continue;
-        const score = parseScoreCell(row['得分']);
-        if (isNaN(score) || score < targetScore) continue;
-        if (best === null || (smaller ? threshold > best : threshold < best)) best = threshold;
-    }
-    return best;
-}
-function _suggestionFor(x, project) {
-    const item = x.wt.items.find(it => it.project === project);
-    if (!item) return null;
-    const gap = 80 - x.wt.total;
-    if (gap <= 0) return null;
-    const needScore = gap * 100 / item.weight;
-    const requiredScore = item.score + needScore;
-    const feasible = requiredScore <= 100.0001;
-    return {
-        project,
-        item,
-        gap,
-        needScore,
-        requiredScore: Math.min(100, requiredScore),
-        feasible,
-        requiredValue: feasible ? _requiredValueForScore(x.s, project, requiredScore) : null
-    };
-}
-function _suggestionHtml(x, project) {
-    if (!project) return '';
-    const sg = _suggestionFor(x, project);
-    if (!sg) return '';
-    const isEnd = project === '耐力跑' || project === '50米×8往返跑';
-    const unit = SCORE_UNITS[project] || '';
-    const fmt = v => v === null || v === undefined ? '' : (isEnd ? fmtEndurance(v) : v);
-    if (!sg.feasible) {
-        const others = x.wt.items.filter(it => it.project !== 'BMI' && it.project !== project)
-            .sort((a, b) => a.score - b.score).slice(0, 2);
-        return '单项提到 100 分还不够，建议同时改：' + others.map(o => `${_displayProject(o.project)}（当前 ${o.score} 分）`).join('、');
-    }
-    const curSc = state.scores.find(sc => sc.student_id === x.s.id && sc.project === project);
-    const curVal = curSc ? curSc.value : null;
-    if (sg.requiredValue === null || sg.requiredValue === undefined) {
-        return `建议把 ${_displayProject(project)} 提到 ${Math.ceil(sg.requiredScore)} 分以上`;
-    }
-    return `建议：${_displayProject(project)} 从 ${curVal !== null && curVal !== undefined ? fmt(curVal) : '未录'}${unit} 提到 ${fmt(sg.requiredValue)}${unit}左右（该项至少 ${Math.ceil(sg.requiredScore)} 分）`;
-}
-
-
-// ====== 批量补录记录（留痕 + 撤销） ======
-function _loadScoreEdits() {
-    try { return JSON.parse(localStorage.getItem('tb_score_edits') || '[]'); } catch (e) { return []; }
-}
-function _saveScoreEdits(list) {
-    try { localStorage.setItem('tb_score_edits', JSON.stringify(list.slice(0, 30))); } catch (e) {}
-}
-function _scoreEditCounts() {
-    const m = {};
-    _loadScoreEdits().forEach(b => (b.items || []).forEach(it => { m[it.student_id] = (m[it.student_id] || 0) + 1; }));
-    return m;
-}
-function _removeScoreSilent(studentId, project) {
-    const scs = state.scores.filter(x => x.student_id === studentId && x.project === project);
-    if (!scs.length) return;
-    scs.forEach(sc => _markDel('scores', sc.id));
-    _markScoreKey(studentId, project);
-    state.scores = state.scores.filter(x => !(x.student_id === studentId && x.project === project));
-    saveScores();
-    if (window.SB && SB.ready() && typeof supabase !== 'undefined') {
-        supabase.from('scores').delete().eq('student_id', studentId).eq('project', project).then(() => {}).catch(() => {});
-    }
-}
-function bfUpdateCurrent(studentId) {
-    const row = document.querySelector(`[data-bf-student="${studentId}"]`);
-    if (!row) return;
-    const p = row.querySelector('select').value;
-    const sc = state.scores.find(x => x.student_id === studentId && x.project === p);
-    const el = document.getElementById('bf-cur-' + studentId);
-    if (el) el.textContent = '当前 ' + (sc && sc.value !== '' && sc.value !== null && sc.value !== undefined ? sc.value : '未录') + (SCORE_UNITS[p] || '');
-    bfUpdateSuggestion(studentId);
-    bfPreview();
-}
-function bfUpdateSuggestion(studentId) {
-    const row = document.querySelector(`[data-bf-student="${studentId}"]`);
-    const c = (window._bfCache || {})[studentId];
-    if (!row || !c) return;
-    const p = row.querySelector('select').value;
-    const el = document.getElementById('bf-suggest-' + studentId);
-    if (el) el.textContent = _suggestionHtml(c, p);
-}
-function bfPreviewTotal(sid) {
-    const row = document.querySelector(`[data-bf-student="${sid}"]`);
-    const cache = window._bfCache || {};
-    const c = cache[sid];
-    if (!row || !c) return c ? c.wt.total : 0;
-    const project = row.querySelector('select').value;
-    const raw = (row.querySelector('[data-bf-input]')?.value || '').trim();
-    if (!raw) return c.wt.total;
-    const val = parseFloat(raw);
-    if (isNaN(val)) return c.wt.total;
-    const r = getScore(c.s.grade, c.s.gender, project, val);
-    const item = c.wt.items.find(it => it.project === project);
-    if (!r || !item) return c.wt.total;
-    return c.wt.total - item.score * item.weight / 100 + r.score * item.weight / 100;
-}
-function bfPreview() {
-    const info = window._bfInfo || {};
-    let goodNew = 0;
-    document.querySelectorAll('[data-bf-student]').forEach(row => {
-        const sid = row.getAttribute('data-bf-student');
-        const nt = bfPreviewTotal(sid);
-        if (nt >= 80) goodNew++;
-        const el = document.getElementById('bf-newtotal-' + sid);
-        if (el) {
-            el.textContent = '预计 ' + nt.toFixed(1);
-            el.style.color = nt >= 80 ? '#16a34a' : '#dc2626';
-        }
-    });
-    const newGood = (info.baseGood || 0) + goodNew;
-    const rate = info.judgedTotal ? newGood / info.judgedTotal * 100 : 0;
-    const need = Math.max(0, Math.ceil((info.target || 0) / 100 * (info.judgedTotal || 0) - 1e-9) - newGood);
-    const el = document.getElementById('bf-preview');
-    if (el) el.innerHTML = `预计优良率 <b style="color:${rate >= (info.target || 0) ? '#16a34a' : '#dc2626'};">${rate.toFixed(1)}%</b> · 目标 ${info.target}%${need === 0 ? ' · 已达标' : ` · 还差 ${need} 人`}`;
-}
-function openBulkFixModal() {
-    if (document.getElementById('bulk-fix-overlay')) return;
-    const stu = window._analysisClass === '全部' ? state.students : state.students.filter(s => _classOf(s) === window._analysisClass);
-    const all = stu.map(s => ({ s, wt: _weightedTotal(s) })).filter(x => x.wt.complete);
-    const rows = all.filter(x => x.wt.total < 80).sort((a, b) => b.wt.total - a.wt.total).slice(0, 80);
-    if (!rows.length) { toast('当前没有需要补录的学生', 'error'); return; }
-    window._bfCache = {};
-    rows.forEach(x => { window._bfCache[x.s.id] = x; });
-    window._bfInfo = {
-        baseGood: all.filter(x => x.wt.total >= 80).length,
-        judgedTotal: all.length,
-        target: _targetGoodRate()
-    };
-    const html = rows.map(({ s, wt }) => {
-        const projects = _scoreProjects(s).filter(p => p !== '身高' && p !== '体重' && p !== 'BMI');
-        const editable = wt.items.filter(it => it.project !== 'BMI');
-        const weakest = editable.length ? editable.reduce((a, b) => a.score <= b.score ? a : b) : null;
-        const def = weakest ? weakest.project : (projects[0] || '肺活量');
-        const cur = state.scores.find(x => x.student_id === s.id && x.project === def);
-        const unit = SCORE_UNITS[def] || '';
-        return `<div data-bf-student="${s.id}" style="padding:10px 0;border-bottom:1px solid #e5e7eb;">
-            <div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;flex-wrap:wrap;">
-                <span><b>${s.name}</b> <span style="color:#64748b;">${_classOf(s)}</span></span>
-                <span style="color:#64748b;">当前 <b style="color:#1e293b;">${wt.total.toFixed(1)}</b> · 差 <b style="color:#dc2626;">${(80 - wt.total).toFixed(1)}</b> · <span id="bf-newtotal-${s.id}" style="color:#dc2626;font-weight:700;">预计 ${wt.total.toFixed(1)}</span></span>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;">
-                <select class="input" style="width:150px;padding:6px 8px;font-size:13px;" onchange="bfUpdateCurrent('${s.id}')">
-                    ${projects.map(p => `<option value="${p}" ${p === def ? 'selected' : ''}>${_scoreLabel(p, s)}</option>`).join('')}
-                </select>
-                <input class="input" data-bf-input inputmode="decimal" placeholder="填真实补测值" style="flex:1;min-width:120px;padding:6px 10px;font-size:14px;" oninput="bfPreview()">
-                <span id="bf-cur-${s.id}" style="font-size:12px;color:#64748b;white-space:nowrap;">当前 ${cur ? cur.value : '未录'}${unit}</span>
-            </div>
-            <div id="bf-suggest-${s.id}" style="font-size:12px;color:#1d4ed8;margin-top:4px;">${_suggestionHtml({ s, wt }, def)}</div>
-        </div>`;
-    }).join('');
-    document.body.insertAdjacentHTML('beforeend', `<div id="bulk-fix-overlay" class="modal-overlay">
-        <div class="modal" style="max-width:560px;max-height:88vh;display:flex;flex-direction:column;">
-            <div class="modal-title">📝 批量补录真实成绩</div>
-            <div id="bf-preview" style="font-size:13px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 10px;margin-bottom:8px;"></div>
-            <div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
-                只填学生补测后的真实成绩，留空表示不改。右边“预计”会按你填的值实时算出新总分，方便对照。保存后自动记录原值、新值和时间，可一键撤销。BMI 由身高体重自动计算，不能直接填。
-            </div>
-            <div style="overflow-y:auto;flex:1;min-height:0;">${html}</div>
-            <div style="display:flex;gap:10px;margin-top:14px;">
-                <button class="btn" style="flex:1;background:#e2e8f0;color:#334155;" onclick="closeBulkFixModal()">取消</button>
-                <button class="btn btn-primary" style="flex:2;" onclick="saveBulkFix()">保存补录并覆盖原成绩</button>
-            </div>
-        </div>
-    </div>`);
-    bfPreview();
-}
-function closeBulkFixModal() {
-    const el = document.getElementById('bulk-fix-overlay');
-    if (el) el.remove();
-    window._bfCache = null;
-    window._bfInfo = null;
-}
-function saveBulkFix() {
-    const rows = document.querySelectorAll('[data-bf-student]');
-    const items = [];
-    rows.forEach(row => {
-        const sid = row.getAttribute('data-bf-student');
-        const inp = row.querySelector('[data-bf-input]');
-        const raw = inp ? String(inp.value).trim() : '';
-        if (!raw) return;
-        const val = parseFloat(raw);
-        if (isNaN(val)) return;
-        const project = row.querySelector('select').value;
-        const oldSc = state.scores.find(x => x.student_id === sid && x.project === project);
-        items.push({ student_id: sid, project, old: oldSc ? oldSc.value : null, new: val, unit: SCORE_UNITS[project] || '' });
-    });
-    if (!items.length) { toast('还没有填写新的成绩', 'error'); return; }
-    if (!confirm(`确定保存 ${items.length} 条补录吗？所有修改都会留痕，可在看板撤销。`)) return;
-    const batch = { id: genUUID(), time: new Date().toISOString(), items };
-    items.forEach(it => saveScore(it.student_id, it.project, it.new, it.unit));
-    const log = _loadScoreEdits();
-    log.unshift(batch);
-    _saveScoreEdits(log);
-    closeBulkFixModal();
-    toast(`已保存 ${items.length} 条补录，可撤销`, 'success');
-    renderAnalysis();
-}
-function undoScoreEditBatch(batchId) {
-    const log = _loadScoreEdits();
-    const batch = log.find(b => b.id === batchId);
-    if (!batch) return;
-    if (!confirm(`确定撤销 ${new Date(batch.time).toLocaleString('zh-CN')} 的 ${batch.items.length} 条修正吗？会恢复修改前的成绩。`)) return;
-    batch.items.forEach(it => {
-        if (it.old === null || it.old === undefined) _removeScoreSilent(it.student_id, it.project);
-        else saveScore(it.student_id, it.project, it.old, it.unit || SCORE_UNITS[it.project] || '');
-    });
-    _saveScoreEdits(log.filter(b => b.id !== batchId));
-    toast('已撤销这批修正', 'success');
-    renderAnalysis();
-}
-
 
 // ============================================
 // 登录 / 注册（OTP 邮箱验证码 + 设置密码）
@@ -898,38 +482,12 @@ function isMobileDevice() {
     return /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(navigator.userAgent);
 }
 
-function _appVersionLabel() {
-    var v = window._appVersion || '';
-    if (!v) { try { v = localStorage.getItem('tcb_app_ver') || ''; } catch (e) {} }
-    return v || '1.2.6';
-}
-function _loadAppVersion() {
-    fetch('apk/version.json?t=' + Date.now(), { cache: 'no-store' })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-            if (!d || !d.versionName) return;
-            window._appVersion = d.versionName;
-            try { localStorage.setItem('tcb_app_ver', d.versionName); } catch (e) {}
-            var a = document.getElementById('app-ver-label');
-            if (a) a.textContent = '现场计时录入，数据双向同步 v' + d.versionName;
-            var b = document.getElementById('dl-ver-label');
-            if (b) b.textContent = '⬇️ 下载安卓安装包 v' + d.versionName;
-        }).catch(function () {});
-}
-// 国家学生体质健康标准（2027 年目标）要求的优良率
-function _nationGoodTarget() {
-    var gs = (state.students || []).map(function (s) { return String(s.grade || ''); });
-    var stage = '初中';
-    if (gs.some(function (g) { return /小学/.test(g) || /[一二三四五六]年级$/.test(g); })) stage = '小学';
-    else if (gs.some(function (g) { return /高中/.test(g) || /高[一二三]/.test(g); })) stage = '高中';
-    return stage === '小学' ? 65 : (stage === '高中' ? 50 : 60);
-}
 function renderAppBanner() {
     return `
     <div class="card" style="background:linear-gradient(135deg,#1e3a8a,#2563eb);color:white;display:flex;align-items:center;justify-content:space-between;gap:12px;">
         <div>
             <div style="font-weight:600;font-size:14px;">📲 安卓 App 更顺手</div>
-            <div id="app-ver-label" style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据双向同步 v${_appVersionLabel()}</div>
+            <div style="font-size:12px;opacity:0.85;margin-top:2px;">现场计时录入，数据实时同步 v1.0.7</div>
         </div>
         <div onclick="navigate('download')" style="background:white;color:#1e3a8a;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;">去下载</div>
     </div>`;
@@ -970,7 +528,7 @@ function renderDownload() {
 
         <div class="h2" style="margin-top:20px;">📱 安卓手机安装</div>
         <div class="card" style="font-size:13px;line-height:2;color:#334155;">
-            <b>1.</b> 点下面的按钮下载安装包，约 24 MB<br>
+            <b>1.</b> 点下面的按钮下载安装包，约 70 MB<br>
             <b>2.</b> 手机会弹出下载确认页。荣耀、华为会跳到应用市场，显示「网页安装包 · 未经荣耀安全检测」，这是正常的<br>
             <b>3.</b> 点「下载」，等进度走完<br>
             <b>4.</b> 按钮变成「安装」后，点「安装」<br>
@@ -978,11 +536,8 @@ function renderDownload() {
             <b>6.</b> 装好打开，用网页同一个账号登录，数据自动同步
         </div>
         <a href="apk/ticebao-latest.apk" download style="text-decoration:none;">
-            <div id="dl-ver-label" class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v${_appVersionLabel()}</div>
+            <div class="btn btn-primary btn-block" style="text-align:center;margin-top:12px;">⬇️ 下载安卓安装包 v1.0.7</div>
         </a>
-        <div class="card" style="font-size:12px;line-height:1.8;color:#475569;background:#f8fafc;margin-top:10px;">
-            💡 如果下载速度慢，可以多等一会儿，或者换用手机流量再试；App 内的「立即更新」已改成多线程下载，会明显更快。
-        </div>
         <div class="card" style="font-size:12px;line-height:1.8;color:#b45309;background:#fffbeb;border:1px solid #fde68a;margin-top:10px;">
             ⚠️ 不要在微信里直接点下载，微信会拦截安装包。请按上面的方法用浏览器打开本页。
         </div>
@@ -1196,15 +751,15 @@ async function doSignIn() {
                 
                 // 🔄 Fallback：cloudSync 报错或空时，直接用 supabase 原始查询
                 if (!sRes.data || sRes.status === 'error') {
-                    try { const { data } = await supabase.from('students').select('*'); if (Array.isArray(data)) { state.students = _filterDeleted('students', data); saveStudents(); } } catch(e) {}
+                    try { const { data } = await supabase.from('students').select('*'); if (data?.length > 0) { state.students = data; saveStudents(); } } catch(e) {}
                 } else { state.students = sRes.data; saveStudents(); }
                 
                 if (!scRes.data || scRes.status === 'error') {
-                    try { const { data } = await supabase.from('scores').select('*'); if (Array.isArray(data)) { state.scores = _filterDeleted('scores', data); saveScores(); } } catch(e) {}
+                    try { const { data } = await supabase.from('scores').select('*'); if (data?.length > 0) { state.scores = data; saveScores(); } } catch(e) {}
                 } else { state.scores = scRes.data; saveScores(); }
                 
                 if (!aRes.data || aRes.status === 'error') {
-                    try { const { data } = await supabase.from('absences').select('*'); if (Array.isArray(data)) { state.absences = _filterDeleted('absences', data); saveAbsences(); } } catch(e) {}
+                    try { const { data } = await supabase.from('absences').select('*'); if (data?.length > 0) { state.absences = data; saveAbsences(); } } catch(e) {}
                 } else { state.absences = aRes.data; saveAbsences(); }
                 
                 const total = state.students.length + state.scores.length + state.absences.length;
@@ -1293,7 +848,6 @@ function renderNav(active) {
         { id: 'sitflex', label: '📐 体前屈' },
         { id: 'rollcall', label: '📢 点名' },
         { id: 'students', label: '👥 名单' },
-        { id: 'scores', label: '📝 成绩' },
         { id: 'analysis', label: '📊 分析' },
         { id: 'export', label: '📤 导出' },
     ];
@@ -1397,13 +951,10 @@ async function manualSync() {
 }
 
 function renderHome() {
-    window._entryReload = () => renderHome();
     document.getElementById('app').innerHTML = renderNav('home') + `
     <div class="container">
         ${renderAnnouncement()}
         ${renderAppBanner()}
-        ${_classFilterBar()}
-        ${_genderBar()}
         <div class="h2">📋 快速开始</div>
         <div class="card" style="background:linear-gradient(135deg,#2563eb,#1d4ed8);color:white;">
             <div style="font-size:18px;font-weight:600;">⏱️ 50米跑计时</div>
@@ -1412,12 +963,11 @@ function renderHome() {
         </div>
         <div class="grid-2">
             <div class="card" onclick="navigate('rope')" style="cursor:pointer;"><div style="font-size:24px;">🪢</div><div style="font-weight:600;margin-top:6px;">跳绳计数</div><div class="text-muted" style="font-size:12px;">60秒倒计时 + 手动点按</div></div>
-            <div class="card" onclick="navigate('situp')" style="cursor:pointer;"><div style="font-size:24px;">🤸</div><div style="font-weight:600;margin-top:6px;">仰卧起坐（女生）</div><div class="text-muted" style="font-size:12px;">60秒计时 + 计数</div></div>
+            <div class="card" onclick="navigate('situp')" style="cursor:pointer;"><div style="font-size:24px;">🤸</div><div style="font-weight:600;margin-top:6px;">仰卧起坐</div><div class="text-muted" style="font-size:12px;">60秒计时 + 计数</div></div>
             <div class="card" onclick="navigate('endurance')" style="cursor:pointer;"><div style="font-size:24px;">🏃‍♂️</div><div style="font-weight:600;margin-top:6px;">耐力跑</div><div class="text-muted" style="font-size:12px;">800米/1000米计时</div></div>
             <div class="card" onclick="navigate('height')" style="cursor:pointer;"><div style="font-size:24px;">📏</div><div style="font-weight:600;margin-top:6px;">身高体重</div><div class="text-muted" style="font-size:12px;">自动计算 BMI</div></div>
             <div class="card" onclick="navigate('vital')" style="cursor:pointer;"><div style="font-size:24px;">💨</div><div style="font-weight:600;margin-top:6px;">肺活量</div><div class="text-muted" style="font-size:12px;">成绩录入</div></div>
             <div class="card" onclick="navigate('longjump')" style="cursor:pointer;"><div style="font-size:24px;">🦘</div><div style="font-weight:600;margin-top:6px;">立定跳远</div><div class="text-muted" style="font-size:12px;">成绩录入</div></div>
-            <div class="card" onclick="navigate('pullup')" style="cursor:pointer;"><div style="font-size:24px;">💪</div><div style="font-weight:600;margin-top:6px;">引体向上</div><div class="text-muted" style="font-size:12px;">男生成绩录入</div></div>
             <div class="card" onclick="navigate('sitflex')" style="cursor:pointer;"><div style="font-size:24px;">📐</div><div style="font-weight:600;margin-top:6px;">坐位体前屈</div><div class="text-muted" style="font-size:12px;">成绩录入</div></div>
             <div class="card" onclick="navigate('rollcall')" style="cursor:pointer;"><div style="font-size:24px;">📢</div><div style="font-weight:600;margin-top:6px;">排队点名</div><div class="text-muted" style="font-size:12px;">语音播报名字</div></div>
         </div>
@@ -1427,26 +977,6 @@ function renderHome() {
         <div class="card" onclick="navigate('export')" style="cursor:pointer;"><div class="flex-between"><div><div style="font-weight:600;">📤 导出上报</div><div class="text-muted" style="font-size:12px;">21列标准 Excel · 直接上传国网体测网</div></div><span>→</span></div></div>
         <div class="card text-muted" style="font-size:12px;margin-top:24px;">💾 数据存储在本浏览器本地，换设备请用"导出"和"导入"功能迁移</div>
     </div>`;
-    _applyHomeGuards();
-}
-// 首页项目按年级和性别置灰：不测的项目点击提示
-function _applyHomeGuards() {
-    const map = { rope: '一分钟跳绳', situp: '一分钟仰卧起坐', pullup: '仰卧起坐引体', endurance: '耐力跑', height: '身高', vital: '肺活量', longjump: '立定跳远', sitflex: '坐位体前屈' };
-    document.querySelectorAll('#app .grid-2 > .card').forEach(card => {
-        const oc = card.getAttribute('onclick') || '';
-        const m = oc.match(/navigate\('(\w+)'\)/);
-        if (!m || !map[m[1]]) return;
-        if (!_homeAllowed(map[m[1]])) {
-            card.classList.add('card-disabled');
-            card.setAttribute('onclick', "toast('本年级没有这个测试项目','error')");
-        }
-    });
-    const bannerBtn = document.querySelector('#app .card button');
-    const timerCard = bannerBtn ? bannerBtn.closest('.card') : null;
-    if (timerCard && !_homeAllowed('50米跑')) {
-        timerCard.classList.add('card-disabled');
-        bannerBtn.setAttribute('onclick', "toast('本年级没有这个测试项目','error')");
-    }
 }
 
 function saveLS(collection, data) { LS.set('tb_' + collection, data); }
@@ -1460,39 +990,14 @@ function genUUID() {
     });
 }
 
-function addStudent(s) { s.id = genUUID(); const n = _normClass(s.grade, s.class_name); s.grade = n.grade; s.class_name = n.class_name; _unmarkStudentKey(s.name, _classOf(s)); state.students.push(s); saveStudents(); }
-function deleteStudent(id) {
-    const stu = state.students.find(s => s.id === id);
-    const myScores = state.scores.filter(sc => sc.student_id === id);
-    if (stu) _markStudentKey(stu.name, _classOf(stu));
-    _markDel('students', id);
-    _markDel('scores', myScores.map(sc => sc.id));
-    myScores.forEach(sc => _markScoreKey(sc.student_id, sc.project));
-    _markDel('absences', state.absences.filter(a => a.student_id === id).map(a => a.id));
-    state.students = state.students.filter(s => s.id !== id); state.scores = state.scores.filter(sc => sc.student_id !== id); state.absences = state.absences.filter(a => a.student_id !== id); saveStudents(); saveScores(); saveAbsences();
-    // 立即删云端，失败会明确提示原因
-    if (window.SB && SB.ready() && typeof supabase !== 'undefined') {
-        supabase.from('scores').delete().eq('student_id', id)
-            .then(() => supabase.from('absences').delete().eq('student_id', id))
-            .then(() => supabase.from('students').delete().eq('id', id))
-            .then(({ error }) => {
-                if (error) toast('云端删除失败：' + error.message, 'error');
-                else toast('已从云端删除', 'success');
-            })
-            .catch(err => toast('云端删除失败：' + err.message, 'error'));
-    }
-}
+function addStudent(s) { s.id = genUUID(); state.students.push(s); saveStudents(); }
+function deleteStudent(id) { state.students = state.students.filter(s => s.id !== id); state.scores = state.scores.filter(sc => sc.student_id !== id); state.absences = state.absences.filter(a => a.student_id !== id); saveStudents(); saveScores(); saveAbsences(); }
 function saveScore(studentId, project, value, unit = '') {
-    // 重新录入就是恢复这一项，先取消业务键墓碑
-    _unmarkScoreKey(studentId, project);
-    // 同一学生同一项目旧记录被替换，旧 id 记入墓碑，避免云端旧行又被合并回来
-    _markDel('scores', state.scores.filter(sc => sc.student_id === studentId && sc.project === project).map(sc => sc.id));
     state.scores = state.scores.filter(sc => !(sc.student_id === studentId && sc.project === project));
     state.scores.push({ id: genUUID(), student_id: studentId, project, value: parseFloat(value), unit, recorded_at: new Date().toISOString() });
     saveScores();
     // 请假补测：录了成绩就自动撤销对应请假记录
     if (state.absences.find(a => a.student_id === studentId && a.project === project)) {
-        _markDel('absences', state.absences.filter(a => a.student_id === studentId && a.project === project).map(a => a.id));
         state.absences = state.absences.filter(a => !(a.student_id === studentId && a.project === project));
         saveAbsences();
     }
@@ -1504,34 +1009,29 @@ function saveScore(studentId, project, value, unit = '') {
             const hasH = state.scores.find(s => s.student_id === studentId && s.project === '身高' && s.value);
             const hasW = state.scores.find(s => s.student_id === studentId && s.project === '体重' && s.value);
             if (hasH && hasW) {
-                _markDel('absences', hw.id);
                 state.absences = state.absences.filter(a => a !== hw);
                 saveAbsences();
             }
         }
     }
 }
-function clearAll() { if (!confirm('确定要清空所有学生和成绩数据吗？此操作不可恢复！')) return; _markDel('students', state.students.map(s => s.id)); state.students.forEach(s => _markStudentKey(s.name, _classOf(s))); _markDel('scores', state.scores.map(s => s.id)); state.scores.forEach(s => _markScoreKey(s.student_id, s.project)); _markDel('absences', state.absences.map(a => a.id)); state.students = []; state.scores = []; state.absences = []; saveStudents(); saveScores(); saveAbsences(); toast('已清空', 'success'); renderHome(); }
+function clearAll() { if (!confirm('确定要清空所有学生和成绩数据吗？此操作不可恢复！')) return; state.students = []; state.scores = []; state.absences = []; saveStudents(); saveScores(); saveAbsences(); toast('已清空', 'success'); renderHome(); }
 
 // ============================================
 // 50米跑多跑道秒表
 // ============================================
 // ====== 50米跑独立计时器状态 ======
 let timerQueue = [];          // 时间队列
-let timerClaimed = new Set(); // 本次计时已认领的学生（只算本轮，不会被历史成绩干扰）
 let timerPhase = 'running';   // 'running' | 'claiming'
 let targetLaneCount = 6;      // 目标道次数（3~8 可选）
 let timerRafId = null;
 
 // ====== 50米跑 UI（两阶段：计时中 → 认领中） ======
 function renderTimer() {
-    window._entryReload = () => renderTimer();
     const isClaim = timerPhase === 'claiming';
     const displayEl = document.getElementById('timer-display');
     document.getElementById('app').innerHTML = renderNav('timer') + `
     <div class="container">
-        ${_classFilterBar()}
-        ${_genderBar()}
         <div class="card">
             <div class="flex-between" style="margin-bottom:8px;">
                 <div class="h2" style="margin:0;">⏱️ 50米跑计时</div>
@@ -1595,16 +1095,16 @@ function changeLaneCount(val) {
     renderTimer();
 }
 
-function getTimerSavedCount() { return timerClaimed.size; }
+function getTimerSavedCount() { return state.scores.filter(sc => sc.project === '50米跑').length; }
 
 function renderTimerClaimList() {
     if (state.students.length === 0) return '<div class="empty">请先导入学生名单</div>';
     const savedMap = {};
     state.scores.filter(sc => sc.project === '50米跑').forEach(sc => { savedMap[sc.student_id] = sc; });
-    const usedCount = timerClaimed.size; // 只算本轮已认领，历史成绩不影响本轮认领
+    const usedCount = Object.keys(savedMap).length;
     
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
     
     return Object.entries(byClass).map(([cls, list]) => `
         <div class="group-header" style="font-size:13px;">${cls} (${list.length}人)</div>
@@ -1618,7 +1118,7 @@ function renderTimerClaimList() {
                     ${saved ? `<span class="badge badge-pass" style="margin-left:6px;font-size:11px;">已认领</span>` : ''}
                     ${_absenceCell(s.id,'50米跑','timer')}
                 </div>
-                ${saved ? `<span style="font-family:monospace;font-weight:700;color:#059669;font-size:13px;">${saved.value.toFixed(2)}s</span><button class="btn btn-sm" style="padding:4px 8px;font-size:12px;margin-left:6px;" onclick="timerUnclaim('${s.id}')">撤销</button>` : `<button class="btn btn-sm btn-success" style="padding:6px 10px;font-size:13px;" onclick="timerClaimToStudent('${s.id}')" ${!canClaim?'disabled':''}>⏺ 认领</button>`}
+                ${saved ? `<span style="font-family:monospace;font-weight:700;color:#059669;font-size:13px;">${saved.value.toFixed(2)}s</span>` : `<button class="btn btn-sm btn-success" style="padding:6px 10px;font-size:13px;" onclick="timerClaimToStudent('${s.id}')" ${!canClaim?'disabled':''}>⏺ 认领</button>`}
             </div>`;
         }).join('')}
     `).join('');
@@ -1631,26 +1131,7 @@ function timerClaimToStudent(studentId) {
     if (!student) return;
     const q = timerQueue[savedCount];
     saveScore(studentId, '50米跑', q.seconds.toFixed(2), '秒');
-    timerClaimed.add(studentId);
     toast(`队列#${savedCount+1} ${q.display} → ${student.name} ✓`, 'success');
-    renderTimer();
-}
-
-function timerUnclaim(studentId) {
-    const sc = state.scores.find(x => x.student_id === studentId && x.project === '50米跑');
-    if (!sc) return;
-    const seconds = Number(sc.value) || 0;
-    const fromSession = timerClaimed.delete(studentId);
-    _markDel('scores', sc.id);
-    // 业务键墓碑：手机端即使还留着这条成绩，也同步不回来
-    _markScoreKey(studentId, '50米跑');
-    state.scores = state.scores.filter(x => !(x.student_id === studentId && x.project === '50米跑'));
-    saveScores();
-    if (fromSession) timerQueue.unshift({ seconds, display: seconds.toFixed(2) + 's' });
-    if (window.SB && SB.ready() && typeof supabase !== 'undefined') {
-        supabase.from('scores').delete().eq('student_id', studentId).eq('project', '50米跑').then(() => {}).catch(() => {});
-    }
-    toast(fromSession ? '已撤销认领，成绩回到队列最前面' : '已删除这条50米成绩', 'success');
     renderTimer();
 }
 
@@ -1662,7 +1143,6 @@ function timerStart() {
     state.timerRunning = true;
     // 开始新一轮计时时，清空旧队列
     timerQueue = [];
-    timerClaimed = new Set();
     renderTimer();  // ⚠️ 关键：刷新按钮disabled状态（参照 enduranceStart 的写法）
     timerTick();
     beep(880, 250);
@@ -1702,7 +1182,6 @@ function timerReset() {
     state.timerPausedAt = 0;
     state.timerStartTime = null;
     timerQueue = [];
-    timerClaimed = new Set();
     const el = document.getElementById('timer-display');
     if (el) { el.textContent = '00:00.00'; el.classList.remove('running'); }
 }
@@ -1731,10 +1210,6 @@ function timerBackToRun() {
 
 function timerResetAll() {
     if (!confirm('确定要清空所有计时和50米跑成绩吗？此操作不可恢复！')) return;
-    const removedScores = state.scores.filter(sc => sc.project === '50米跑');
-    _markDel('scores', removedScores.map(sc => sc.id));
-    removedScores.forEach(sc => _markScoreKey(sc.student_id, sc.project));
-    _markDel('absences', state.absences.filter(a => a.project === '50米跑').map(a => a.id));
     state.scores = state.scores.filter(sc => sc.project !== '50米跑');
     state.absences = state.absences.filter(a => a.project !== '50米跑');
     saveScores(); saveAbsences();
@@ -1743,7 +1218,6 @@ function timerResetAll() {
     state.timerPausedAt = 0;
     state.timerStartTime = null;
     timerQueue = [];
-    timerClaimed = new Set();
     timerPhase = 'running';
     const el = document.getElementById('timer-display');
     if (el) { el.textContent = '00:00.00'; el.classList.remove('running'); }
@@ -1757,7 +1231,6 @@ function timerFinishAll() {
     if (savedCount < timerQueue.length && !confirm(`还有 ${timerQueue.length - savedCount} 个时间未分配，确定要结束吗？`)) return;
     toast(`✅ 完成！已保存 ${savedCount} 条50米跑成绩`, 'success');
     timerQueue = [];
-    timerClaimed = new Set();
     timerPhase = 'running';
     state.timerPausedAt = 0;
     state.timerStartTime = null;
@@ -1769,7 +1242,7 @@ function timerFinishAll() {
 // 冲线多按了一次，删掉队列里多余的那条。已认领的不能删，避免后面的认领错位
 function timerRemoveQueue(i) {
     if (i < 0 || i >= timerQueue.length) return;
-    if (i < timerClaimed.size) return toast('已认领的时间不能删除', 'error');
+    if (i < getTimerSavedCount()) return toast('已认领的时间不能删除', 'error');
     timerQueue.splice(i, 1);
     toast(`已删除第 ${i + 1} 个时间`, 'success');
     renderTimer();
@@ -1779,14 +1252,8 @@ function timerRemoveQueue(i) {
 // 跳绳
 // ============================================
 function renderRope() {
-    window._entryReload = () => {
-        const el = document.getElementById('rope-students');
-        if (el) el.innerHTML = renderRopeStudents();
-    };
     document.getElementById('app').innerHTML = renderNav('rope') + `
     <div class="container">
-        ${_classFilterBar()}
-        ${_genderBar()}
         <div class="card text-center">
             <div class="h2">🪢 一分钟跳绳</div>
             <div class="timer-display" id="rope-countdown" style="font-size:56px;">60</div>
@@ -1828,7 +1295,7 @@ function ropeReset() { if (state.countdownInterval) { clearInterval(state.countd
 function renderRopeStudents() {
     if (state.students.length === 0) return '<div class="empty">暂无学生，请先导入名单</div>';
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
     return Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}（${list.length}人）</div>${list.map(s => { const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === '一分钟跳绳'); return `<div class="score-input-row"><div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''}</span></div>${_absenceCell(s.id,'一分钟跳绳','rope')}<input class="score-input-box" type="number" placeholder="次数" value="${sc?.value||''}" onchange="saveScore('${s.id}','一分钟跳绳',this.value,'次'); showLevel('${s.id}','一分钟跳绳',this.value);"><div class="score-level" id="qlevel-${s.id}-一分钟跳绳"></div></div>`; }).join('')}`).join('');
 }
 function showLevel(studentId, project, value, suppressDOM) {
@@ -1849,16 +1316,10 @@ function showLevel(studentId, project, value, suppressDOM) {
 // 仰卧起坐
 // ============================================
 function renderSitup() {
-    window._entryReload = () => {
-        const el = document.getElementById('situp-students');
-        if (el) el.innerHTML = renderSitupStudents();
-    };
     document.getElementById('app').innerHTML = renderNav('situp') + `
     <div class="container">
-        ${_classFilterBar()}
         <div class="card text-center">
-            <div class="h2">🤸 一分钟仰卧起坐（女生）</div>
-            <div class="text-muted" style="font-size:12px;">本项目只显示女生名单</div>
+            <div class="h2">🤸 一分钟仰卧起坐</div>
             <div class="timer-display" id="situp-countdown" style="font-size:56px;">60</div>
             <div class="count-display" id="situp-count">0</div>
             <div class="timer-controls">
@@ -1871,17 +1332,8 @@ function renderSitup() {
                 <button class="count-btn minus" onclick="situpCount(-1)">-1</button>
             </div>
         </div>
-        <div class="card"><div class="h2">快速录入（按名单顺序）</div><div id="situp-students">${renderSitupStudents()}</div></div>
+        <div class="card"><div class="h2">快速录入</div>${state.students.length === 0 ? '<div class="empty">请先导入名单</div>' : state.students.map(s => `<div class="score-input-row"><div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''}</span></div>${_absenceCell(s.id,'一分钟仰卧起坐','situp')}<input class="score-input-box" type="number" placeholder="次数" onchange="saveScore('${s.id}','一分钟仰卧起坐',this.value,'次');"></div>`).join('')}</div>
     </div>`;
-}
-function renderSitupStudents() {
-    if (state.students.length === 0) return '<div class="empty">暂无学生，请先导入名单</div>';
-    const byClass = {};
-    _getFilteredStudents().filter(s => s.gender === '女').forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
-    return Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}（${list.length}人）</div>${list.map(s => {
-        const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === '一分钟仰卧起坐');
-        return `<div class="score-input-row"><div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''}</span></div>${_absenceCell(s.id,'一分钟仰卧起坐','situp')}<input class="score-input-box" type="number" placeholder="次数" value="${sc?.value||''}" onchange="saveScore('${s.id}','一分钟仰卧起坐',this.value,'次'); showLevel('${s.id}','一分钟仰卧起坐',this.value);"><div class="score-level" id="qlevel-${s.id}-一分钟仰卧起坐"></div></div>`;
-    }).join('')}`).join('');
 }
 let situpInterval = null, situpCountdown = 60;
 function situpStart() {
@@ -1961,13 +1413,12 @@ function renderEndurance() {
 
 function getSavedCount() { return state.scores.filter(sc => sc.project === ENDURANCE_PROJECT).length; }
 
+// 格式化秒为 4'36.9"
 function fmtEndurance(sec) {
     sec = parseFloat(sec) || 0;
-    const total = Math.round(sec * 100);
-    const mm = Math.floor(total / 6000);
-    const ss = Math.floor((total % 6000) / 100);
-    const cc = total % 100;
-    return `${mm}'${String(ss).padStart(2,'0')}"${String(cc).padStart(2,'0')}`;
+    const mm = Math.floor(sec / 60);
+    const remain = sec - mm * 60;
+    return `${mm}'${remain.toFixed(1).padStart(4, '0')}"`;
 }
 
 // 已录耐力跑成绩列表（进入页面就能看到历史成绩）
@@ -1987,7 +1438,6 @@ function renderSavedEnduranceList() {
 
 function enduranceDeleteScore(scoreId) {
     if (!confirm('确定删除这条耐力跑成绩吗？')) return;
-    _markDel('scores', scoreId); const _sc = state.scores.find(sc => sc.id === scoreId); if (_sc) _markScoreKey(_sc.student_id, _sc.project);
     state.scores = state.scores.filter(sc => sc.id !== scoreId);
     saveScores();
     toast('已删除', 'success');
@@ -2001,8 +1451,7 @@ function renderClaimStudentList() {
     const usedCount = Object.keys(savedMap).length;
     
     const byClass = {};
-    const wantGender = enduranceType === '800米跑' ? '女' : '男';
-    _getFilteredStudents().filter(s => (s.gender || '') === wantGender).forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
     
     return Object.entries(byClass).map(([cls, list]) => `
         <div class="group-header" style="font-size:13px;">${cls} (${list.length}人)</div>
@@ -2037,10 +1486,6 @@ function enduranceBackToRun() { endurancePhase = 'running'; renderEndurance(); }
 
 function enduranceResetAll() {
     if (!confirm('确定要清空所有计时和耐力跑成绩吗？此操作不可恢复！')) return;
-    const removedScores = state.scores.filter(sc => sc.project === ENDURANCE_PROJECT);
-    _markDel('scores', removedScores.map(sc => sc.id));
-    removedScores.forEach(sc => _markScoreKey(sc.student_id, sc.project));
-    _markDel('absences', state.absences.filter(a => a.project === '耐力跑').map(a => a.id));
     state.scores = state.scores.filter(sc => sc.project !== ENDURANCE_PROJECT);
     state.absences = state.absences.filter(a => a.project !== '耐力跑');
     saveScores(); saveAbsences();
@@ -2119,7 +1564,7 @@ function renderHeightEntry() {
         ${_genderBar()}
         <div class="card">
             <div class="h2">📏 身高体重录入 (自动计算 BMI)</div>
-            <div class="text-muted" style="font-size:12px;margin-top:4px;">按名单顺序录入，身高满3位自动跳到体重，体重输完自动跳到下一位。体重三位数末位算小数（525 = 52.5）</div>
+            <div class="text-muted" style="font-size:12px;margin-top:4px;">按名单顺序录入，身高满3位自动跳到体重，体重输完自动跳到下一位。体重可直接输小数点（如 52.5），也可输三位数（525 也算 52.5）</div>
         </div>
         <div class="card" id="input-card"></div>
     </div>`;
@@ -2130,15 +1575,15 @@ function _renderBMI() {
     if (!el) return;
     if (state.students.length === 0) { el.innerHTML = '<div class="empty">暂无学生，请先导入名单</div>'; return; }
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
     el.innerHTML = Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}</div>${list.map(s => {
         const scH = state.scores.find(sc => sc.student_id === s.id && sc.project === '身高');
         const scW = state.scores.find(sc => sc.student_id === s.id && sc.project === '体重');
         return `<div class="score-input-row">
             <div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''} · ${s.grade||''}</span></div>
             ${_absenceCell(s.id,'身高体重','height')}
-            <input id="h-${s.id}" class="score-input-box ${scH&&scH.value!=null?'filled':''}" inputmode="numeric" placeholder="身高cm" value="${scH?.value??''}" style="width:85px;" oninput="_heightInput('${s.id}',this)" onchange="_heightCommit('${s.id}',this.value)">
-            <input id="w-${s.id}" class="score-input-box ${scW&&scW.value!=null?'filled':''}" inputmode="numeric" placeholder="体重kg" value="${scW?.value??''}" style="width:85px;" oninput="_weightInput('${s.id}',this)" onchange="_weightCommit('${s.id}',this.value)">
+            <input id="h-${s.id}" class="score-input-box ${scH&&scH.value?'filled':''}" inputmode="numeric" placeholder="身高cm" value="${scH?.value||''}" style="width:85px;" oninput="_heightInput('${s.id}',this)" onchange="_heightCommit('${s.id}',this.value)">
+            <input id="w-${s.id}" class="score-input-box ${scW&&scW.value?'filled':''}" inputmode="decimal" placeholder="体重kg" value="${scW?.value||''}" style="width:85px;" oninput="_weightInput('${s.id}',this)" onchange="_weightCommit('${s.id}',this.value)">
             <span class="score-level" id="bmi-${s.id}"></span>
         </div>`;
     }).join('')}`).join('');
@@ -2229,14 +1674,28 @@ function _heightCommit(id, val) {
 }
 
 function _weightValue(v) {
-    const n = parseInt(v, 10);
+    const s = String(v).replace(/[。．]/g, '.').replace(/[^\d.]/g, '');
+    if (!s) return NaN;
+    if (s.includes('.')) {
+        const n = parseFloat(s);
+        return isNaN(n) ? NaN : Math.round(n * 10) / 10;
+    }
+    const n = parseInt(s, 10);
     if (isNaN(n)) return NaN;
-    return v.length >= 3 ? n / 10 : n;
+    return s.length >= 3 ? n / 10 : n;
 }
 
 function _weightInput(id, el) {
     const had = !!state.scores.find(sc => sc.student_id === id && sc.project === '体重' && sc.value);
-    const v = el.value.replace(/\D/g, '').slice(0, 3);
+    // 允许小数点：全角小数点先转半角，只保留第一个小数点，整数最多3位、小数最多1位
+    let raw = el.value.replace(/[。．]/g, '.').replace(/[^\d.]/g, '');
+    const dot = raw.indexOf('.');
+    if (dot !== -1) raw = raw.slice(0, dot + 1) + raw.slice(dot + 1).replace(/\./g, '');
+    const parts = raw.split('.');
+    const intPart = (parts[0] || '').slice(0, 3);
+    let v = intPart;
+    if (raw.includes('.')) v = intPart + '.' + (parts[1] || '').slice(0, 1);
+    if (v === '.') v = '';
     el.value = v;
     el.classList.toggle('filled', !!v);
     clearTimeout(window._entryTimers['w' + id]);
@@ -2245,14 +1704,15 @@ function _weightInput(id, el) {
         _weightCommit(id, v);
         if (!had) _jumpToNext(id, 'h');
     };
-    if (v.length >= 3) go();
-    else window._entryTimers['w' + id] = setTimeout(go, 800);
+    // 小数位已输入完，或整数满3位，立即保存并跳下一位；只输1~2位整数时等1.5秒（留时间输小数点）
+    if (v.includes('.') && v.split('.')[1].length >= 1) go();
+    else if (!v.includes('.') && v.length >= 3) go();
+    else window._entryTimers['w' + id] = setTimeout(go, 1500);
 }
 
 function _weightCommit(id, val) {
-    const v = String(val).replace(/\D/g, '');
-    if (!v) return;
-    const w = _weightValue(v);
+    clearTimeout(window._entryTimers['w' + id]);
+    const w = _weightValue(val);
     if (isNaN(w)) return;
     saveScore(id, '体重', w, 'kg');
     recalcBMI(id);
@@ -2302,98 +1762,45 @@ function _singleCommit(id, project, unit, val) {
 // ============================================
 // 单项目通用录入（肺活量/跳远/坐位体前屈）
 // ============================================
-// 项目页顶部：该年级男女生的及格/良好/优秀成绩参考
-function _scoreRefHtml(project, grade) {
-    const tables = {
-        '肺活量': ['表1-3', '表1-4'], '50米跑': ['表1-5', '表1-6'],
-        '坐位体前屈': ['表1-7', '表1-8'], '一分钟跳绳': ['表1-9', '表1-10'],
-        '立定跳远': ['表1-11', '表1-12'], '一分钟仰卧起坐': ['表1-13', '表1-14'],
-        '仰卧起坐引体': ['表1-13', '表1-14'], '耐力跑': ['表1-15', '表1-16'],
-        '50米×8往返跑': ['表1-15', '表1-16']
-    };
-    const pair = tables[project];
-    if (!pair) return '';
-    const smaller = ['50米跑', '50米×8往返跑', '耐力跑'].includes(project);
-    const g = String(grade || '九年级');
-    const fmt = v => {
-        if (project === '耐力跑') {
-            const m = Math.floor(v / 60), s = Math.round(v % 60);
-            return m + "'" + String(s).padStart(2, '0') + '"';
-        }
-        return String(Math.round(v * 10) / 10);
-    };
-    const line = (genderName, key) => {
-        const t = resolveScoringTable(key);
-        if (!t) return '';
-        const rows = t.map(r => ({ level: r['等级'], th: parseScoreCell(r[g]) })).filter(r => !isNaN(r.th));
-        if (!rows.length) return '';
-        const edgeOf = lv => {
-            const a = rows.filter(r => r.level === lv).map(r => r.th);
-            if (!a.length) return null;
-            return smaller ? Math.max(...a) : Math.min(...a);
-        };
-        const pass = edgeOf('及格'), good = edgeOf('良好'), exc = edgeOf('优秀');
-        const op = smaller ? '≤' : '≥';
-        const parts = [];
-        if (pass != null) parts.push(`及格${op}${fmt(pass)}`);
-        if (good != null) parts.push(`良好${op}${fmt(good)}`);
-        if (exc != null) parts.push(`优秀${op}${fmt(exc)}`);
-        if (!parts.length) return '';
-        return `<div style="margin-top:4px;"><b style="color:#1e293b;">${genderName}生</b>　${parts.join('　·　')}</div>`;
-    };
-    const mLine = line('男', pair[0]);
-    const fLine = line('女', pair[1]);
-    if (!mLine && !fLine) return '';
-    return `<div class="card" style="padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;">
-        <div style="font-size:12px;font-weight:700;color:#1e293b;">📏 ${g}评分参考</div>
-        <div style="font-size:12px;color:#475569;line-height:1.9;margin-top:2px;">${mLine}${fLine}</div>
-        <div style="font-size:11px;color:#94a3b8;margin-top:4px;">数字是达到该等级的最低要求，成绩越好分数越高；50 米和耐力跑是越小越好</div>
-    </div>`;
-}
-function renderSingleEntry(project, navId, unit, opts) {
-    opts = opts || {};
-    const label = opts.label || project;
-    window._entryReload = () => _renderSingle(project, unit, navId, opts);
-    const iconMap = { '肺活量': '💨', '立定跳远': '🦘', '坐位体前屈': '📐', '50米×8往返跑': '🔁', '仰卧起坐引体': '💪' };
+function renderSingleEntry(project, navId, unit) {
+    window._entryReload = () => _renderSingle(project, unit, navId);
+    const iconMap = { '肺活量': '💨', '立定跳远': '🦘', '坐位体前屈': '📐', '50米×8往返跑': '🔁' };
     const icon = iconMap[project] || '📝';
     document.getElementById('app').innerHTML = renderNav(navId) + `
     <div class="container">
         ${_classFilterBar()}
         ${_genderBar()}
-        ${_scoreRefHtml(project, (_getFilteredStudents()[0] || state.students[0] || {}).grade)}
         <div class="card">
-            <div class="h2">${icon} ${label} 成绩录入</div>
+            <div class="h2">${icon} ${project} 成绩录入</div>
             <div class="text-muted" style="font-size:12px;margin-top:4px;">单位：${unit} · 按名单顺序录入，输完自动跳到下一位</div>
         </div>
         <div class="card" id="input-card"></div>
     </div>`;
-    _renderSingle(project, unit, navId, opts);
+    _renderSingle(project, unit, navId);
 }
-function _renderSingle(project, unit, navId, opts) {
-    opts = opts || {};
+function _renderSingle(project, unit, navId) {
     const el = document.getElementById('input-card');
     if (!el) return;
     if (state.students.length === 0) { el.innerHTML = '<div class="empty">暂无学生，请先导入名单</div>'; return; }
     const byClass = {};
-    _getFilteredStudents()
-        .filter(s => !opts.onlyGender || s.gender === opts.onlyGender)
-        .forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
+    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    const existing = state.scores.find(sc => sc.project === project); // 检查有没有评分表
+    const showLevel = !!existing;
     el.innerHTML = Object.entries(byClass).map(([cls, list]) => `<div class="group-header">${cls}</div>${list.map(s => {
         const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === project);
         const autoJumpAt = project === '肺活量' ? 4 : 3;
         return `<div class="score-input-row">
             <div class="score-name">${s.name} <span style="font-size:12px;color:var(--text-muted);">${s.gender||''} · ${s.grade||''}</span></div>
             ${_absenceCell(s.id, project, navId || '')}
-            <input id="s-${s.id}" class="score-input-box ${sc&&sc.value!=null?'filled':''}" inputmode="numeric" placeholder="${unit}" value="${sc?.value??''}" oninput="_singleInput('${s.id}','${project}','${navId}',{unit:'${unit}',autoJumpAt:${autoJumpAt}},this)" onchange="_singleCommit('${s.id}','${project}','${unit}',this.value)">
+            <input id="s-${s.id}" class="score-input-box ${sc&&sc.value?'filled':''}" inputmode="numeric" placeholder="${unit}" value="${sc?.value||''}" oninput="_singleInput('${s.id}','${project}','${navId}',{unit:'${unit}',autoJumpAt:${autoJumpAt}},this)" onchange="_singleCommit('${s.id}','${project}','${unit}',this.value)">
             <span class="score-level" id="sl-${s.id}-${project}"></span>
         </div>`;
     }).join('')}`).join('');
-    state.students.forEach(s => { const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === project); if (sc) showLevelBadge(s.id, project, sc.value); });
+    if (showLevel) state.students.forEach(s => { const sc = state.scores.find(sc => sc.student_id === s.id && sc.project === project); if (sc) showLevelBadge(s.id, project, sc.value); });
 }
 function showLevelBadge(studentId, project, value) {
     const el = document.getElementById(`sl-${studentId}-${project}`);
-    if (!el) return;
-    if (value === null || value === undefined || value === '') { el.innerHTML = ''; return; }
+    if (!el || !value) { if (el) el.innerHTML = ''; return; }
     const student = state.students.find(s => s.id === studentId);
     if (!student) return;
     // 评分逻辑复用 showLevel
@@ -2424,31 +1831,14 @@ function renderStudents() {
     const el = document.getElementById('students-list');
     if (state.students.length === 0) { el.innerHTML = '<div class="card empty">📋 还没有学生名单<br><span style="font-size:12px;">点"模板"下载，填好后点"导入"</span></div>'; return; }
     const byClass = {};
-    _getFilteredStudents().forEach(s => { const key = _classOf(s); (byClass[key] = byClass[key] || []).push(s); });
-    el.innerHTML = Object.entries(byClass).map(([cls, list]) => `<div class="card"><div class="flex-between" style="margin-bottom:8px;"><div class="h2" style="margin:0;">${cls} <span style="font-size:14px;color:var(--text-muted);">(${list.length}人)</span></div><button class="btn btn-sm btn-danger" data-cls="${cls}" onclick="deleteClass(this.dataset.cls)">删除班级</button></div>${list.map(s => `<div class="student-row"><div class="student-info"><div class="name">${s.name}</div><div class="meta">${s.gender||''} ${s.student_id||''}</div></div><button class="btn btn-sm btn-ghost" onclick="deleteStudent('${s.id}');renderStudents();">删除</button></div>`).join('')}</div>`).join('');
-}
-function deleteClass(label) {
-    const ids = state.students.filter(s => _classOf(s) === label).map(s => s.id);
-    if (ids.length === 0) { toast('这个班已经没有学生了', 'error'); return; }
-    if (!confirm(`确认删除「${label}」以及该班 ${ids.length} 名学生和他们的成绩吗？`)) return;
-    state.students.filter(s => ids.includes(s.id)).forEach(s => _markStudentKey(s.name, _classOf(s)));
-    _markDel('students', ids);
-    const myScores = state.scores.filter(sc => ids.includes(sc.student_id));
-    _markDel('scores', myScores.map(sc => sc.id));
-    myScores.forEach(sc => _markScoreKey(sc.student_id, sc.project));
-    _markDel('absences', state.absences.filter(a => ids.includes(a.student_id)).map(a => a.id));
-    state.students = state.students.filter(s => !ids.includes(s.id));
-    state.scores = state.scores.filter(sc => !ids.includes(sc.student_id));
-    state.absences = state.absences.filter(a => !ids.includes(a.student_id));
-    saveStudents(); saveScores(); saveAbsences();
-    toast(`已删除 ${label}，共 ${ids.length} 人`, 'success');
-    renderStudents();
+    _getFilteredStudents().forEach(s => { const key = `${s.grade||''}${s.class_name||'未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
+    el.innerHTML = Object.entries(byClass).map(([cls, list]) => `<div class="card"><div class="flex-between" style="margin-bottom:8px;"><div class="h2" style="margin:0;">${cls} <span style="font-size:14px;color:var(--text-muted);">(${list.length}人)</span></div><button class="btn btn-sm btn-danger" onclick="if(confirm('确认删除？')){state.students=state.students.filter(s=>'${cls}'.indexOf((s.grade||'')+(s.class_name||'未分班'))<0);saveStudents();renderStudents();}">删除班级</button></div>${list.map(s => `<div class="student-row"><div class="student-info"><div class="name">${s.name}</div><div class="meta">${s.gender||''} ${s.student_id||''}</div></div><button class="btn btn-sm btn-ghost" onclick="deleteStudent('${s.id}');renderStudents();">删除</button></div>`).join('')}</div>`).join('');
 }
 function downloadTemplate() {
     const ws = XLSX.utils.aoa_to_sheet([
         ['姓名','性别','年级','班级','学籍号','民族'],
-        ['张三','男','四年级','1班','2024010001','汉族'],
-        ['李四','女','四年级','1班','2024010002','汉族']
+        ['张三','男','四年级','1','2024010001','汉族'],
+        ['李四','女','四年级','1','2024010002','汉族']
     ]);
     ws['!cols'] = [{wch:10},{wch:6},{wch:10},{wch:6},{wch:15},{wch:6}];
     const wb = XLSX.utils.book_new();
@@ -2462,34 +1852,12 @@ function importExcel(file) {
         try {
             const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
             const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
-            // 已存在的学生按「班级 + 姓名」识别，重复上传只补新人，不会重复添加
-            const seen = new Set();
-            state.students.forEach(s => seen.add(_classOf(s) + '|' + s.name));
-            const existSid = new Set(state.students.filter(s => s.student_id).map(s => s.student_id));
-            let added = 0, skipped = 0;
-            rows.forEach(row => {
-                const name = String(row['姓名'] || '').trim();
-                if (!name) return;
-                const cls = _normClass(row['年级'], row['班级'] || row['班级名称']);
-                const key = `${cls.grade}${cls.class_name || '未分班'}|${name}`;
-                const sid = String(row['学籍号'] || '').trim();
-                if (seen.has(key) || (sid && existSid.has(sid))) { skipped++; return; }
-                state.students.push({
-                    id: genUUID(),
-                    name,
-                    gender: String(row['性别'] || '').trim(),
-                    grade: cls.grade,
-                    class_name: cls.class_name,
-                    student_id: sid,
-                    ethnicity: String(row['民族'] || '').trim()
-                });
-                _unmarkStudentKey(name, `${cls.grade}${cls.class_name || '未分班'}`);
-                seen.add(key);
-                if (sid) existSid.add(sid);
-                added++;
-            });
-            if (added > 0) saveStudents();
-            toast(`导入完成：新增 ${added} 人${skipped ? `，跳过已存在 ${skipped} 人` : ''}`, 'success');
+            let count = 0;
+            for (let row of rows) {
+                const s = { name: String(row['姓名']||'').trim(), gender: String(row['性别']||'').trim(), grade: String(row['年级']||'').trim(), class_name: String(row['班级']||row['班级名称']||'').trim(), student_id: String(row['学籍号']||'').trim(), ethnicity: String(row['民族']||'').trim() };
+                if (s.name) { addStudent(s); count++; }
+            }
+            toast(`成功导入 ${count} 名学生！`, 'success');
             renderStudents();
         } catch (err) { toast('导入失败：' + err.message, 'error'); }
     };
@@ -2528,129 +1896,11 @@ function analyzeStudent(student) {
     return { results, bmi };
 }
 
-// ============================================
-// 成绩管理：查看 / 删除 / 补录
-// ============================================
-const SCORE_UNITS = {
-    '身高': 'cm', '体重': 'kg', '肺活量': 'ml', '50米跑': '秒', '坐位体前屈': 'cm',
-    '一分钟跳绳': '次', '一分钟仰卧起坐': '次', '50米×8往返跑': '秒', '立定跳远': 'cm',
-    '耐力跑': '秒', '仰卧起坐引体': '次'
-};
-function _scoreProjects(s) {
-    const list = ['身高', '体重'];
-    const st = _stageOf(s.grade);
-    if (st === 'j') {
-        ['肺活量', '50米跑', '立定跳远', '坐位体前屈', '耐力跑'].forEach(p => list.push(p));
-        list.push(s.gender === '男' ? '仰卧起坐引体' : '一分钟仰卧起坐');
-    } else {
-        ['肺活量', '50米跑', '坐位体前屈', '一分钟跳绳'].forEach(p => list.push(p));
-        if (st === 'p34' || st === 'p56') list.push('一分钟仰卧起坐');
-        if (st === 'p56') list.push('50米×8往返跑');
-    }
-    return list;
-}
-function _scoreLabel(p, s) {
-    if (p === '仰卧起坐引体') return s.gender === '男' ? '引体向上' : '一分钟仰卧起坐';
-    if (p === '耐力跑') return '耐力跑（800/1000米）';
-    return p;
-}
-function renderScoresManage() {
-    window._entryReload = () => renderScoresManage();
-    document.getElementById('app').innerHTML = renderNav('scores') + `
-    <div class="container">
-        ${_classFilterBar()}
-        ${_genderBar()}
-        <div class="card">
-            <div class="h2">📝 成绩查看 / 删除 / 补录</div>
-            <div class="text-muted" style="font-size:12px;">直接改数字就是补录或修改；点右侧 🗑 删除这一项；删除和补录都会同步到手机</div>
-        </div>
-        <div id="score-manage-list"></div>
-    </div>`;
-    renderScoreManageList();
-}
-function renderScoreManageList() {
-    const el = document.getElementById('score-manage-list');
-    if (!el) return;
-    if (state.students.length === 0) { el.innerHTML = '<div class="card"><div class="empty">请先导入学生名单</div></div>'; return; }
-    const list = _getFilteredStudents();
-    if (list.length === 0) { el.innerHTML = '<div class="card"><div class="empty">当前筛选没有学生</div></div>'; return; }
-    const byClass = {};
-    list.forEach(s => { const key = `${s.grade || ''}${s.class_name || '未分班'}`; (byClass[key] = byClass[key] || []).push(s); });
-    el.innerHTML = Object.entries(byClass).map(([cls, arr]) => `
-        <div class="card">
-            <div class="group-header" style="margin-top:0;">${cls}（${arr.length}人）</div>
-            ${arr.map(s => {
-                const projects = _scoreProjects(s);
-                const done = projects.filter(p => state.scores.some(sc => sc.student_id === s.id && sc.project === p && sc.value !== '' && sc.value !== null)).length;
-                return `<div style="padding:10px 0;border-bottom:1px solid #e5e7eb;">
-                    <div style="font-weight:700;font-size:14px;">${s.name}
-                        <span style="font-size:11px;color:var(--text-muted);font-weight:400;">${s.gender || ''}</span>
-                        <span class="badge badge-pass" style="font-size:10px;margin-left:6px;">已录 ${done}/${projects.length}</span>
-                    </div>
-                    ${projects.map(p => {
-                        const sc = state.scores.find(x => x.student_id === s.id && x.project === p);
-                        const unit = SCORE_UNITS[p] || '';
-                        const isTime = p === '耐力跑' || p === '50米×8往返跑';
-                        const val = sc && sc.value !== null && sc.value !== undefined ? (isTime ? fmtEndurance(sc.value) : sc.value) : '';
-                        return `<div class="score-input-row" style="padding:6px 0;">
-                            <div class="score-name" style="font-size:13px;">${_scoreLabel(p, s)} <span style="font-size:11px;color:var(--text-muted);">${unit}</span></div>
-                            <input class="score-input-box ${val !== '' ? 'filled' : ''}" inputmode="decimal" placeholder="未录" value="${val}"
-                                onchange="scoreManageSave('${s.id}','${p}',this.value,'${unit}')">
-                            <span class="score-level" id="sl-${s.id}-${p}"></span>
-                            ${sc ? `<button class="btn btn-sm btn-ghost" style="padding:4px 8px;font-size:12px;color:#dc2626;" onclick="deleteScoreById('${sc.id}')">🗑</button>` : '<span style="width:34px;"></span>'}
-                        </div>`;
-                    }).join('')}
-                </div>`;
-            }).join('')}
-        </div>`).join('');
-    list.forEach(s => _scoreProjects(s).forEach(p => {
-        const sc = state.scores.find(x => x.student_id === s.id && x.project === p);
-        if (sc && sc.value !== '' && sc.value !== null) showLevelBadge(s.id, p, sc.value);
-    }));
-}
-function scoreManageSave(studentId, project, value, unit) {
-    let v = String(value).trim();
-    if (!v) return;
-    if (project === '耐力跑' || project === '50米×8往返跑') {
-        const t = v.replace(/[’′]/g, "'").replace(/[“”]/g, '"').replace(/:/g, "'");
-        let m = t.match(/^(\d+)'(\d{1,2})"(\d{1,2})$/);
-        if (m) v = String(Number(m[1]) * 60 + Number(m[2]) + Number(m[3].padEnd(2, '0')) / 100);
-        else {
-            m = t.match(/^(\d+)'(\d{1,2}(?:\.\d+)?)"?$/);
-            if (m) v = String(Number(m[1]) * 60 + Number(m[2]));
-        }
-    }
-    saveScore(studentId, project, v, unit);
-    toast('已保存，正在同步', 'success');
-    renderScoreManageList();
-}
-function deleteScoreById(id) {
-    const sc = state.scores.find(x => x.id === id);
-    if (!sc) return;
-    const stu = state.students.find(s => s.id === sc.student_id);
-    if (!confirm(`确定删除 ${stu ? stu.name : ''} 的「${sc.project}」成绩吗？`)) return;
-    _markDel('scores', id);
-    _markScoreKey(sc.student_id, sc.project);
-    state.scores = state.scores.filter(x => x.id !== id);
-    saveScores();
-    toast('已删除，并会从云端移除', 'success');
-    // 立即从云端删除这个学生的这一项（连重复行一起清掉），失败会提示原因
-    if (window.SB && SB.ready() && typeof supabase !== 'undefined') {
-        supabase.from('scores').delete().eq('student_id', sc.student_id).eq('project', sc.project)
-            .then(({ error }) => {
-                if (error) toast('云端删除失败：' + error.message, 'error');
-                else toast('已删除并同步云端', 'success');
-            })
-            .catch(err => toast('云端删除失败：' + err.message, 'error'));
-    }
-    renderScoreManageList();
-}
-
 function renderAnalysis() {
     window._analysisClass = window._analysisClass || '全部';
     const classes = _getAllClasses();
     // 统计（按班级筛选）
-    const stu = window._analysisClass === '全部' ? state.students : state.students.filter(s => _classOf(s) === window._analysisClass);
+    const stu = window._analysisClass === '全部' ? state.students : state.students.filter(s => `${s.grade||''}${s.class_name||'未分班'}` === window._analysisClass);
     const stuIds = new Set(stu.map(s => s.id));
     let levels = { '优秀': 0, '良好': 0, '及格': 0, '不及格': 0 }, projectStats = {};
     for (let sc of state.scores) {
@@ -2669,28 +1919,12 @@ function renderAnalysis() {
     const passRate = total > 0 ? ((levels['优秀']+levels['良好']+levels['及格'])/total*100) : 0;
     const excRate = total > 0 ? (levels['优秀']/total*100) : 0;
 
-    // ===== 优良率看板（按官方总分计算，只统计项目录完的学生）=====
-    const targetGood = _targetGoodRate();
-    const wtList = stu.map(s => ({ s, wt: _weightedTotal(s) }));
-    const judged = wtList.filter(x => x.wt.complete);
-    const goodCount = judged.filter(x => x.wt.total >= 80).length;
-    const goodRate = judged.length ? (goodCount / judged.length * 100) : 0;
-    const missingCount = wtList.length - judged.length;
-    const needGood = Math.ceil(targetGood / 100 * judged.length - 1e-9);
-    const goodGap = Math.max(0, needGood - goodCount);
-    const belowGood = judged.filter(x => x.wt.total < 80).sort((a, b) => b.wt.total - a.wt.total);
-    const candidates = belowGood.slice(0, 20);
-    const maxRate = judged.length ? ((goodCount + belowGood.length) / judged.length * 100) : 0;
-    const goodRateColor = goodRate >= targetGood ? '#16a34a' : '#dc2626';
-    const editCounts = _scoreEditCounts();
-    const editLog = _loadScoreEdits();
-
     // 各项目达标率排序（薄弱在前）
     const projSorted = Object.entries(projectStats).map(([p, st]) => ({ p, rate: st.total ? st.pass/st.total*100 : 0, ...st })).sort((a,b) => a.rate - b.rate);
 
     // 班级对比
     const classCompare = classes.map(cls => {
-        const ids = new Set(state.students.filter(s => _classOf(s) === cls).map(s => s.id));
+        const ids = new Set(state.students.filter(s => `${s.grade||''}${s.class_name||'未分班'}` === cls).map(s => s.id));
         let t = 0, p = 0;
         for (let sc of state.scores) {
             if (!ids.has(sc.student_id) || sc.project === '身高' || sc.project === '体重') continue;
@@ -2728,61 +1962,6 @@ function renderAnalysis() {
             <div class="stat-card"><div class="stat-value">${excRate.toFixed(1)}%</div><div class="stat-label">优秀率</div></div>
         </div></div>
 
-        <div class="card" style="border-color:#bfdbfe;">
-            <div class="flex-between" style="flex-wrap:wrap;gap:8px;">
-                <div class="h2" style="margin:0;">🎯 优良率看板</div>
-                <div style="font-size:12px;color:#64748b;">按国家学生体质健康标准总分（不含加分）</div>
-            </div>
-            <div style="display:flex;align-items:flex-end;gap:10px;margin-top:12px;flex-wrap:wrap;">
-                <div style="font-size:38px;font-weight:800;color:${goodRateColor};line-height:1;">${judged.length ? goodRate.toFixed(1) : '--'}%</div>
-                <div style="font-size:13px;color:#64748b;padding-bottom:4px;">当前优良率（优秀+良好）</div>
-            </div>
-            <div style="font-size:13px;color:#475569;margin-top:8px;">
-                已算总分 <b>${judged.length}</b> 人 · 其中优良 <b>${goodCount}</b> 人 · 缺项未计入 <b>${missingCount}</b> 人
-            </div>
-            <div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;font-size:12px;color:#1e40af;line-height:1.8;">
-                <b>国家要求</b>：到 2027 年，初中阶段学生体质健康优良率不低于 <b>60%</b>；小学不低于 65%，高中不低于 50%。依据《国家学生体质健康标准(2014 年修订)》。
-            </div>
-            <div style="display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;">
-                <span style="font-size:13px;color:#1e40af;font-weight:600;">目标优良率</span>
-                <input id="good-rate-target" class="input" type="number" min="1" max="100" step="1" value="${targetGood}" style="width:90px;padding:6px 10px;font-size:15px;text-align:center;">
-                <span style="font-size:13px;color:#64748b;">%</span>
-                <button class="btn btn-primary" style="padding:8px 14px;font-size:13px;" onclick="setTargetGoodRate(document.getElementById('good-rate-target').value)">计算差距</button>
-                <button class="btn" style="padding:8px 14px;font-size:13px;background:#e0e7ff;color:#3730a3;" onclick="setTargetGoodRate(${_nationGoodTarget()})">按国家标准 ${_nationGoodTarget()}%</button>
-                <button class="btn" style="padding:8px 14px;font-size:13px;background:#f59e0b;color:white;" onclick="openBulkFixModal()">📝 批量补录真实成绩</button>
-            </div>
-            <div style="margin-top:12px;padding:10px 12px;border-radius:8px;background:${goodGap > 0 ? '#fef2f2' : '#f0fdf4'};color:${goodGap > 0 ? '#b91c1c' : '#15803d'};font-size:14px;font-weight:600;">
-                ${judged.length === 0 ? '还没有学生把所有项目录完，暂时算不出优良率。' : (goodGap > 0 ? `距离 ${targetGood}% 还差 ${goodGap} 人达到良好（总分 80 分以上）` : `已达标：当前 ${goodRate.toFixed(1)}% ≥ 目标 ${targetGood}%`)}
-            </div>
-            ${(goodGap > 0 && judged.length > 0) ? `<div style="font-size:12px;color:#64748b;margin-top:6px;">低于良好的学生共 ${belowGood.length} 人${goodGap > belowGood.length ? `，就算全部提到 80 分，最高也只能到 ${maxRate.toFixed(1)}%` : ''}</div>` : ''}
-            ${candidates.length > 0 ? `
-            <div style="margin-top:14px;font-size:13px;font-weight:700;color:#1e293b;">📋 临界学生名单（离良好线最近，优先补测/训练）</div>
-            ${candidates.map(x => {
-                const weakest = x.wt.items.filter(it => it.project !== 'BMI').sort((a, b) => a.score - b.score)[0];
-                const suggestion = weakest ? _suggestionHtml(x, weakest.project) : '';
-                const fixed = editCounts[x.s.id] || 0;
-                return `<div style="padding:8px 10px;margin-top:6px;background:#f8fafc;border-radius:8px;font-size:13px;">
-                    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                        <span><b>${x.s.name}</b> <span style="color:#64748b;">${_classOf(x.s)}</span>${fixed ? ` <span style="font-size:10px;background:#fef3c7;color:#92400e;border-radius:6px;padding:1px 6px;">已修正 ${fixed} 次</span>` : ''}</span>
-                        <span style="color:#64748b;">总分 <b style="color:#1e293b;">${x.wt.total.toFixed(1)}</b> · 离 80 差 <b style="color:#dc2626;">${(80 - x.wt.total).toFixed(1)}</b> 分${weakest ? ` · 最拉分：${_displayProject(weakest.project)} ${weakest.score} 分` : ''}</span>
-                    </div>
-                    ${suggestion ? `<div style="font-size:12px;color:#1d4ed8;margin-top:3px;">${suggestion}</div>` : ''}
-                </div>`;
-            }).join('')}
-            ${belowGood.length > candidates.length ? `<div style="font-size:12px;color:#64748b;margin-top:6px;">只显示前 ${candidates.length} 人，共 ${belowGood.length} 人低于良好。</div>` : ''}
-            ` : ''}
-            ${editLog.length ? `<div style="margin-top:14px;padding-top:12px;border-top:1px dashed #e2e8f0;">
-                <div style="font-size:13px;font-weight:700;color:#1e293b;">🗂 修正记录（最近 ${Math.min(editLog.length, 5)} 批）</div>
-                ${editLog.slice(0, 5).map(b => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;margin-top:6px;background:#f8fafc;border-radius:8px;font-size:12px;">
-                    <span style="color:#475569;">${new Date(b.time).toLocaleString('zh-CN')} · ${b.items.length} 条</span>
-                    <button class="btn btn-sm" style="padding:4px 10px;font-size:12px;background:#fee2e2;color:#b91c1c;" onclick="undoScoreEditBatch('${b.id}')">撤销</button>
-                </div>`).join('')}
-            </div>` : ''}
-            <div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-top:12px;">
-                说明：点“批量补录真实成绩”填写补测后的真实数值，不要填没有测过的分数。每次补录都会记录原值、新值和时间，可一键撤销。
-            </div>
-        </div>
-
         ${total > 0 ? `
         <div class="card"><div class="h2">🎯 等级分布</div>
             ${[['优秀','var(--success,#16a34a)','badge-excellent'],['良好','#3b82f6','badge-good'],['及格','#f59e0b','badge-pass'],['不及格','#ef4444','badge-fail']].map(([lv, color]) => {
@@ -2794,7 +1973,7 @@ function renderAnalysis() {
 
         <div class="card"><div class="h2">📈 各项目达标率（弱项排前）</div>
             ${projSorted.map(x => { const color = x.rate >= 80 ? '#16a34a' : x.rate >= 60 ? '#f59e0b' : '#ef4444';
-                return `<div style="margin:10px 0;"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${_displayProject(x.p)}</span><span style="color:#64748b;">${x.rate.toFixed(0)}% 达标 (${x.total}人测)</span></div>
+                return `<div style="margin:10px 0;"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;"><span>${x.p}</span><span style="color:#64748b;">${x.rate.toFixed(0)}% 达标 (${x.total}人测)</span></div>
                 <div style="background:#f1f5f9;height:14px;border-radius:7px;overflow:hidden;"><div style="width:${x.rate}%;height:100%;background:${color};border-radius:7px;transition:width .4s;"></div></div></div>`; }).join('')}
         </div>
 
@@ -2811,7 +1990,7 @@ function renderAnalysis() {
                 if (!adv) return '';
                 const plan = adv.fail || adv;
                 return `<div style="margin:14px 0;padding:12px;background:white;border-radius:10px;border:1px solid #fde68a;">
-                    <div style="font-weight:700;margin-bottom:4px;">${i+1}. ${_displayProject(x.p)}（达标率 ${x.rate.toFixed(0)}%，练：${adv.name}）</div>
+                    <div style="font-weight:700;margin-bottom:4px;">${i+1}. ${x.p}（达标率 ${x.rate.toFixed(0)}%，练：${adv.name}）</div>
                     ${plan.methods.map(m => `<div style="font-size:13px;color:#475569;margin:4px 0 0 12px;">• ${m}</div>`).join('')}
                     <div style="font-size:12px;color:#16a34a;margin-top:6px;margin-left:12px;">⏰ ${plan.freq}</div>
                     ${adv.safety ? `<div style="font-size:12px;color:#dc2626;margin-top:4px;margin-left:12px;">⚠️ ${adv.safety}</div>` : ''}
@@ -2926,7 +2105,7 @@ function renderExport() {
         <div class="card"><div class="h2" style="font-size:14px;">📋 导出预览（前 5 行）</div><div style="overflow-x:auto;font-size:11px;max-height:300px;"><table style="width:100%;border-collapse:collapse;"><tr style="background:#f1f5f9;position:sticky;top:0;">${EXPORT_COLUMNS.map(c => `<th style="padding:4px;border:1px solid #e2e8f0;text-align:left;white-space:nowrap;">${c}</th>`).join('')}</tr>${sorted.slice(0,5).map(s => { const gm = GRADE_MAP[s.grade] || { code: 0 }; const cn = (s.class_name||'').match(/\d+/)?.[0] || '1'; const rowVals = { '年级编号':gm.code,'班级编号':`${gm.code}${String(cn).padStart(2,'0')}`,'班级名称':`${s.grade||''}${s.class_name||''}`,'学籍号':s.student_id||'','民族代码':s.ethnicity||'','姓名':s.name||'','性别':s.gender||'','出生日期':'','家庭住址':'','身高':_exportVal(s,'身高'),'体重':_exportVal(s,'体重'),'肺活量':_exportVal(s,'肺活量'),'50米跑':_exportVal(s,'50米跑'),'坐位体前屈':_exportVal(s,'坐位体前屈'),'一分钟跳绳':_exportVal(s,'一分钟跳绳'),'一分钟仰卧起坐':_exportVal(s,'一分钟仰卧起坐'),'50米×8往返跑':_exportVal(s,'50米×8往返跑'),'立定跳远':_exportVal(s,'立定跳远'),'800米跑':_exportVal(s,'800米跑'),'1000米跑':_exportVal(s,'1000米跑'),'引体向上':_exportVal(s,'引体向上')}; return `<tr>${EXPORT_COLUMNS.map(c => { const v = rowVals[c] || ''; const color = v === '请假' ? '#dc2626' : ''; return `<td style="padding:2px 4px;border:1px solid #e2e8f0;${color ? 'color:'+color+';font-weight:600;' : ''}">${v}</td>`; }).join('')}</tr>`; }).join('')}</table></div></div>
     </div>`;
 }
-function formatEndurance(value) { const seconds = parseFloat(value); if (isNaN(seconds)) return ''; const total = Math.round(seconds * 100); const mm = Math.floor(total / 6000), ss = Math.floor((total % 6000) / 100), cc = total % 100; return `${mm}'${String(ss).padStart(2,'0')}"${String(cc).padStart(2,'0')}`; }
+function formatEndurance(value) { const seconds = parseFloat(value); if (isNaN(seconds)) return ''; const mm = Math.floor(seconds/60), ss = Math.floor(seconds%60); return `${mm}'${String(ss).padStart(2,'0')}"`; }
 
 // 统一取值：有成绩返回成绩，无成绩但请假返回"请假"，都没有返回空
 // nationalFormat=true 时，50米×8往返跑也格式化成 分'秒"，班级编号按国网格式
@@ -3574,7 +2753,7 @@ function beep(freq = 880, duration = 200) { try { const ctx = new (window.AudioC
             if (!sRes.data || sRes.status === 'error') {
                 try {
                     const { data } = await supabase.from('students').select('*');
-                    if (Array.isArray(data)) { state.students = _filterDeleted('students', data); saveStudents(); }
+                    if (data && data.length > 0) { state.students = data; saveStudents(); }
                     console.log('[体测宝] Fallback: 直接拉到学生', data?.length, '条');
                 } catch(e) { console.warn('[体测宝] Fallback 学生失败:', e.message); }
             } else {
@@ -3584,7 +2763,7 @@ function beep(freq = 880, duration = 200) { try { const ctx = new (window.AudioC
             if (!scRes.data || scRes.status === 'error') {
                 try {
                     const { data } = await supabase.from('scores').select('*');
-                    if (Array.isArray(data)) { state.scores = _filterDeleted('scores', data); saveScores(); }
+                    if (data && data.length > 0) { state.scores = data; saveScores(); }
                     console.log('[体测宝] Fallback: 直接拉到成绩', data?.length, '条');
                 } catch(e) { console.warn('[体测宝] Fallback 成绩失败:', e.message); }
             } else {
@@ -3594,7 +2773,7 @@ function beep(freq = 880, duration = 200) { try { const ctx = new (window.AudioC
             if (!aRes.data || aRes.status === 'error') {
                 try {
                     const { data } = await supabase.from('absences').select('*');
-                    if (Array.isArray(data)) { state.absences = _filterDeleted('absences', data); saveAbsences(); }
+                    if (data && data.length > 0) { state.absences = data; saveAbsences(); }
                 } catch(e) {}
             } else {
                 state.absences = aRes.data; saveAbsences();
@@ -3605,7 +2784,6 @@ function beep(freq = 880, duration = 200) { try { const ctx = new (window.AudioC
         } catch(e) { console.warn('自动同步跳过:', e.message); }
     }
     
-    _loadAppVersion();
     if (!state.authed) {
         renderAuth();
     } else {
