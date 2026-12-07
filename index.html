@@ -29,7 +29,6 @@ input, select { font-family: inherit; outline: none; }
 /* ====== 通用组件 ====== */
 .container { max-width: 800px; margin: 0 auto; padding: 16px; }
 .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; margin-bottom: 16px; }
-        .card-disabled { opacity: .45; filter: grayscale(1); }
 .btn { padding: 12px 20px; border-radius: 8px; font-size: 16px; font-weight: 500; transition: all 0.2s; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .btn:active { transform: scale(0.97); }
 .btn-primary { background: var(--primary); color: white; }
@@ -113,17 +112,13 @@ input, select { font-family: inherit; outline: none; }
 .project-tab.active { background: var(--primary); color: white; }
 
 /* ====== 成绩输入 ====== */
-.score-input-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.score-input-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .score-input-row:last-child { border-bottom: none; }
-.score-name { flex: 1 1 auto; min-width: 120px; font-weight: 500; }
-.score-input-box { width: 110px; min-width: 110px; flex: 0 0 auto; padding: 9px 8px; border: 1px solid var(--border); border-radius: 6px; text-align: center; font-size: 15px; }
+.score-name { flex: 1; font-weight: 500; }
+.score-input-box { width: 90px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; text-align: center; }
 .score-input-box.filled { background: #dcfce7; border-color: #86efac; color: #15803d; font-weight: 600; }
 .score-input-box:focus { outline: 2px solid #60a5fa; border-color: #60a5fa; }
-.score-level { width: 64px; min-width: 64px; flex: 0 0 auto; text-align: center; font-size: 12px; }
-@media (max-width: 560px) {
-  .score-name { flex: 1 1 100%; }
-  .score-input-box { flex: 1 1 auto; width: auto; min-width: 120px; }
-}
+.score-level { width: 70px; text-align: center; font-size: 12px; }
 
 /* ====== 弹窗 ====== */
 .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 200; display: flex; align-items: center; justify-content: center; padding: 20px; }
@@ -183,10 +178,10 @@ input, select { font-family: inherit; outline: none; }
 <div id="app"></div>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.min.js"></script>
-<script src="supabase-config.js?v=20261129d"></script>
-<script src="scoring_tables.js?v=20261130a"></script>
+<script src="supabase-config.js?v=20261118a"></script>
+<script src="scoring_tables.js?v=20261118a"></script>
 <script src="advice-knowledge.js?v=20261118a"></script>
 <script src="qrcode.min.js"></script>
-<script src="app.js?v=20261130m"></script>
+<script src="app.js?v=20261207a"></script>
 </body>
 </html>
